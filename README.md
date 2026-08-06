@@ -2766,16 +2766,18 @@ Symptom on the left, cause and module on the right.
 ---
 
 
-# Appendix D: Schematics and KiCad Files ⚡
+# Appendix D: KiCad Component Files ⚡
 
-The `Kicad/` folder contains:
+A note on scope first: **this project designed no hardware.** The car is the stock NXP Cup chassis with the RDDRONE-CUPK64 shield, so everything in this repository is firmware and algorithms. The `Kicad/` folder is not a board design — it is the MCU component, kept here for anyone who wants to start one.
 
-* **`MK64FN1M0VLL12/`** — the schematic symbol (`.kicad_sym`) and the 100-pin LQFP footprint (`QFP50P1600X1600X170-100N.kicad_mod`), with import instructions.
-* **`Schematic/`** — the project schematic (`.kicad_sch`), board file (`.kicad_pcb`) and project file (`.kicad_pro`).
+It contains:
 
-Open `Schematic/Schematic.kicad_pro` in KiCad 7 or later. To reuse the MCU symbol in your own project, add the `MK64FN1M0VLL12` folder as a library through *Preferences → Manage Symbol Libraries*.
+* **`MK64FN1M0VLL12/`** — the schematic symbol (`.kicad_sym`) and the 100-pin LQFP footprint (`QFP50P1600X1600X170-100N.kicad_mod`) for the microcontroller, with import instructions in `how-to-import.htm`.
+* **`Schematic/`** — a KiCad project with that symbol placed on an otherwise empty sheet. A starting point and nothing more: no circuit is drawn, and the board file is empty.
 
-The official RDDRONE-CUPK64 schematic is also worth having open alongside — it is the authority on which shield pin reaches which MCU pin, and it is what we traced by hand to find the switches in [Module 2 §7](#7-finding-the-switches).
+To reuse the symbol in your own design, add the `MK64FN1M0VLL12` folder as a library through *Preferences → Manage Symbol Libraries*, then place `U?` from it.
+
+**If what you need is the actual wiring**, the official RDDRONE-CUPK64 schematic is the document to open, not anything in this folder. It is the authority on which shield pin reaches which MCU pin, and it is what we traced by hand to find the switches in [Module 2 §7](#7-finding-the-switches).
 
 > 📖 [RDDRONE-CUPK64 design resources](https://www.nxp.com/design/design-center/development-boards-and-designs/RDDRONE-CUPK64#design-resources)
 
