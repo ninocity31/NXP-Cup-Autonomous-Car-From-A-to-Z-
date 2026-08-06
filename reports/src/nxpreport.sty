@@ -1,0 +1,146 @@
+% ============================================================================
+%  nxpreport.sty - shared style for the NXP Cup 2026 technical reports
+%  Author: MOURADI Souhail
+% ============================================================================
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{nxpreport}[2026/04/01 NXP Cup technical report style]
+
+\RequirePackage[T1]{fontenc}
+\RequirePackage[utf8]{inputenc}
+\RequirePackage{mathptmx}
+\RequirePackage[scaled=0.88]{helvet}
+\RequirePackage{courier}
+\RequirePackage{amsmath,amssymb}
+\RequirePackage[a4paper,margin=2.4cm,headheight=15pt]{geometry}
+\RequirePackage{graphicx}
+\RequirePackage{booktabs}
+\RequirePackage{array}
+\RequirePackage{longtable}
+\RequirePackage{xcolor}
+\RequirePackage{listings}
+\RequirePackage[most]{tcolorbox}
+\RequirePackage{fancyhdr}
+\RequirePackage{titlesec}
+\RequirePackage{enumitem}
+\RequirePackage{caption}
+\RequirePackage{float}
+\RequirePackage[hidelinks]{hyperref}
+
+% ---------------------------------------------------------------- colours ---
+\definecolor{nxpblue}   {HTML}{0A3D62}
+\definecolor{nxpaccent} {HTML}{1B7A9E}
+\definecolor{nxpgrey}   {HTML}{5A6672}
+\definecolor{nxplight}  {HTML}{EEF3F6}
+\definecolor{nxpred}    {HTML}{A4243B}
+\definecolor{nxpgreen}  {HTML}{2E6E4E}
+\definecolor{codebg}    {HTML}{F7F8FA}
+\definecolor{codekw}    {HTML}{0A3D62}
+\definecolor{codecmt}   {HTML}{6B7A85}
+\definecolor{codestr}   {HTML}{A4243B}
+
+% ------------------------------------------------------------ report meta ---
+\newcommand{\reportnumber}[1]{\gdef\@reportnumber{#1}}
+\newcommand{\reportdate}[1]{\gdef\@reportdate{#1}}
+\newcommand{\reportsubtitle}[1]{\gdef\@reportsubtitle{#1}}
+\gdef\@reportnumber{00}
+\gdef\@reportdate{2026}
+\gdef\@reportsubtitle{}
+
+% --------------------------------------------------------------- headings ---
+\titleformat{\section}
+  {\normalfont\sffamily\large\bfseries\color{nxpblue}}{\thesection}{0.8em}{}
+\titleformat{\subsection}
+  {\normalfont\sffamily\normalsize\bfseries\color{nxpaccent}}{\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}
+  {\normalfont\sffamily\small\bfseries\color{nxpgrey}}{\thesubsubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{2.2ex plus 1ex minus .2ex}{1.2ex plus .2ex}
+
+% ---------------------------------------------------------------- headers ---
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+\fancyhead[L]{\footnotesize\sffamily\color{nxpgrey}NXP Cup 2026 --- Report \@reportnumber}
+\fancyhead[R]{\footnotesize\sffamily\color{nxpgrey}\@reportdate}
+\fancyfoot[C]{\footnotesize\sffamily\color{nxpgrey}\thepage}
+\fancyfoot[R]{\footnotesize\sffamily\color{nxpgrey}MOURADI Souhail}
+
+\fancypagestyle{plain}{%
+  \fancyhf{}\renewcommand{\headrulewidth}{0pt}
+  \fancyfoot[C]{\footnotesize\sffamily\color{nxpgrey}\thepage}
+  \fancyfoot[R]{\footnotesize\sffamily\color{nxpgrey}MOURADI Souhail}}
+
+% ------------------------------------------------------------- title page ---
+\renewcommand{\maketitle}{%
+\begin{titlepage}
+\thispagestyle{empty}
+\vspace*{1.2cm}
+{\sffamily\footnotesize\color{nxpaccent}\bfseries
+ NXP CUP 2026 \quad\textbullet\quad TECHNICAL REPORT \@reportnumber}\\[0.4cm]
+{\color{nxpblue}\rule{\textwidth}{1.6pt}}\\[0.7cm]
+{\sffamily\LARGE\bfseries\color{nxpblue}\@title}\\[0.5cm]
+\ifx\@reportsubtitle\empty\else
+{\sffamily\large\color{nxpgrey}\@reportsubtitle}\\[0.5cm]
+\fi
+{\color{nxpblue}\rule{\textwidth}{0.6pt}}\\[1.0cm]
+{\sffamily\normalsize
+\begin{tabular}{@{}ll@{}}
+\textbf{Author}   & MOURADI Souhail \\[3pt]
+\textbf{Platform} & RDDRONE-CUPK64 \textbullet{} NXP MK64FN1M0VLL12 \\[3pt]
+\textbf{Date}     & \@reportdate \\[3pt]
+\textbf{Programme}& ENSIL-ENSCI \textbullet{} Electronics and Telecommunications \\
+\end{tabular}}
+\vfill
+{\sffamily\footnotesize\color{nxpgrey}
+Part of the technical documentation produced for the NXP Cup 2026 autonomous
+vehicle project. The complete series, together with the step-by-step build
+tutorial and firmware, is available at\\
+\href{https://github.com/ninocity31/NXP-Cup-Autonomous-Car-From-A-to-Z-}%
+{github.com/ninocity31/NXP-Cup-Autonomous-Car-From-A-to-Z-}}\\[0.5cm]
+{\color{nxpblue}\rule{\textwidth}{1.6pt}}
+\end{titlepage}}
+
+% ------------------------------------------------------------------ boxes ---
+\newtcolorbox{keypoint}[1][]{%
+  enhanced, breakable, colback=nxplight, colframe=nxpaccent,
+  boxrule=0pt, leftrule=2.5pt, arc=1pt, left=8pt, right=8pt, top=6pt, bottom=6pt,
+  fonttitle=\sffamily\bfseries\small, coltitle=nxpblue, title={#1}}
+
+\newtcolorbox{problembox}[1][]{%
+  enhanced, breakable, colback=nxpred!4, colframe=nxpred,
+  boxrule=0pt, leftrule=2.5pt, arc=1pt, left=8pt, right=8pt, top=6pt, bottom=6pt,
+  fonttitle=\sffamily\bfseries\small, coltitle=nxpred, title={#1}}
+
+\newtcolorbox{solutionbox}[1][]{%
+  enhanced, breakable, colback=nxpgreen!4, colframe=nxpgreen,
+  boxrule=0pt, leftrule=2.5pt, arc=1pt, left=8pt, right=8pt, top=6pt, bottom=6pt,
+  fonttitle=\sffamily\bfseries\small, coltitle=nxpgreen, title={#1}}
+
+% --------------------------------------------------------------- listings ---
+\lstdefinestyle{nxpcode}{
+  backgroundcolor=\color{codebg},
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecmt}\itshape,
+  stringstyle=\color{codestr},
+  numbers=left, numberstyle=\tiny\color{nxpgrey}, numbersep=8pt,
+  frame=leftline, framerule=1pt, rulecolor=\color{nxpaccent},
+  breaklines=true, breakatwhitespace=false,
+  showstringspaces=false, tabsize=4,
+  xleftmargin=16pt, framexleftmargin=16pt,
+  aboveskip=10pt, belowskip=8pt,
+  captionpos=b,
+}
+\lstset{style=nxpcode}
+\renewcommand{\lstlistingname}{Listing}
+
+% --------------------------------------------------------------- captions ---
+\captionsetup{font=small,labelfont={sf,bf,color=nxpblue},textfont=sf}
+\setlist{itemsep=2pt,parsep=0pt,topsep=4pt}
+
+% ---------------------------------------------------------------- helpers ---
+\newcommand{\pin}[1]{\texttt{\textbf{#1}}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\term}[1]{\textbf{\textit{#1}}}
+
+\endinput

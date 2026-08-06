@@ -1,0 +1,211 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+
+\title{Signals, Pins and Interfaces}
+\reportsubtitle{Embedded systems vocabulary for the Kinetis K64F}
+\reportnumber{00}
+\reportdate{December 2025}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Purpose}
+Before any hardware can be configured, the vocabulary has to be exact. Three
+terms are used interchangeably in casual conversation and mean entirely
+different things in an embedded system: the \term{pin}, the \term{signal} and
+the \term{interface}. Confusing them is the root of most pin-multiplexing
+mistakes, and it was the first thing this project had to settle.
+
+This report defines those terms, describes the bus concept that sits above
+them, and catalogues every peripheral of the MK64FN1M0VLL12 used in the NXP
+Cup vehicle.
+
+\section{Three Definitions}
+
+\subsection{The Pin}
+A \term{pin} is a physical point of connection on a microcontroller or
+electronic component. Its only role is to carry a signal, in or out. It has no
+behaviour of its own.
+
+Examples: a GPIO pin, the TX pin of a UART, the SDA line of an I\textsuperscript{2}C
+bus, the MISO line of an SPI bus.
+
+\subsection{The Signal}
+A \term{signal} is the electrical quantity travelling through a pin or a wire.
+It may be:
+
+\begin{itemize}
+  \item \textbf{Digital} --- a logic level, 0 or 1.
+  \item \textbf{Analog} --- a continuously variable voltage, such as the output
+        of a potentiometer.
+  \item \textbf{Periodic} --- a PWM waveform with a defined duty cycle.
+  \item \textbf{Encoded} --- a framed protocol transfer over UART, SPI or
+        I\textsuperscript{2}C.
+\end{itemize}
+
+\subsection{The Interface}
+An \term{interface} is a logical and functional module inside the
+microcontroller that defines \emph{how} communication happens. It is a piece of
+silicon implementing a protocol, and it can be routed to one or several pins.
+
+\begin{keypoint}[The rule that prevents most configuration errors]
+The pin is the physical socket; the signal is what flows through it; the
+interface is the internal manager that decides the protocol.
+
+An interface is \emph{not} a pin. One interface may drive several pins, and one
+pin may be claimed by several interfaces --- which is exactly why a multiplexer
+exists and why it must be configured explicitly.
+\end{keypoint}
+
+\subsection{The Bus}
+A \term{bus} is a set of signals and pins that together allow several
+components to communicate:
+
+\begin{itemize}
+  \item I\textsuperscript{2}C --- two lines: SDA, SCL.
+  \item SPI --- four lines: MOSI, MISO, SCK, CS.
+  \item CAN --- a differential pair: CANH, CANL.
+\end{itemize}
+
+A bus is therefore several pins plus a protocol; the interface is the internal
+module that operates it.
+
+\section{Peripherals of the MK64F12}
+
+\subsection{GPIO --- General Purpose Input/Output}
+A configurable pin usable as either input or output.
+
+\begin{itemize}
+  \item \textbf{Input mode:} reads a logic level, 0 or 1.
+  \item \textbf{Output mode:} drives a logic level.
+  \item Internal pull-up and pull-down resistors stabilise floating inputs.
+  \item Selectable drive strength, low or high.
+\end{itemize}
+
+\noindent\textbf{Used in this project for:} H-bridge enable and disable lines,
+fault status inputs, configuration switches, status LEDs, ultrasonic trigger.
+
+\subsection{PWM via FTM --- FlexTimer Module}
+Generates a rectangular waveform with a variable duty cycle. An FTM is a
+counter running from zero to a modulo value; each channel compares the counter
+against its own threshold and drives its pin accordingly.
+
+\noindent\textbf{Used for:} DC motor speed through the H-bridge (FTM0) and
+steering servo angle (FTM2).
+
+\subsection{ADC --- Analog to Digital Converter}
+Converts an analog voltage into an integer. The K64F provides a 16-bit
+successive-approximation converter over the range 0\,V to 3.3\,V.
+
+\noindent\textbf{Used for:} manual speed commands from potentiometers, and
+motor current feedback from the MC33887.
+
+\subsection{SPI --- Serial Peripheral Interface}
+A fast synchronous four-wire bus operating in full duplex at several megahertz.
+
+\noindent\textbf{Used for:} the Pixy2 camera, on SPI1.
+
+\subsection{I\textsuperscript{2}C --- Inter-Integrated Circuit}
+A two-wire synchronous master/slave bus, typically 100\,kHz or 400\,kHz. Both
+lines are open-drain and require pull-up resistors. The protocol supports
+arbitration between masters, clock stretching by a slave, and per-byte
+acknowledgement.
+
+\noindent\textbf{Used for:} the onboard IMU --- accelerometer, magnetometer and
+gyroscope --- on I2C0.
+
+\subsection{UART --- Universal Asynchronous Receiver/Transmitter}
+An asynchronous serial interface with no shared clock, using TX and RX lines.
+Normally used for a debug console.
+
+\begin{problembox}[Not available on this vehicle]
+UART0 is routed by default to \pin{PTB16} and \pin{PTB17}, which on the
+RDDRONE-CUPK64 carry the H-bridge fault status. The debug console was therefore
+disabled in favour of the motor driver. Report 04 covers the conflict and its
+resolution.
+\end{problembox}
+
+\subsection{Peripherals Considered and Not Used}
+\begin{itemize}
+  \item \textbf{DAC} --- digital to analog conversion. No analog output is
+        required by the vehicle.
+  \item \textbf{PIT (Periodic Interrupt Timer)} --- generates regular
+        interrupts. Used indirectly, as the correct implementation of the
+        millisecond delay function on which the control loop period depends.
+  \item \textbf{DMA} --- moves data without CPU involvement. Valuable for high
+        bandwidth transfers; unnecessary for the low-rate SPI and
+        I\textsuperscript{2}C traffic in this design.
+  \item \textbf{FreeRTOS} --- a real-time operating system providing tasks,
+        semaphores and queues. The control loop is a single deterministic
+        sequence, so the scheduling overhead would buy nothing.
+\end{itemize}
+
+\section{Component Wiring}
+
+\subsection{Pixy2 Camera}
+The signal path runs from the camera connector, through the shield header, to
+the microcontroller pin.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Pixy2 pin} & \textbf{Function} & \textbf{Shield (J1)} & \textbf{MCU pin} \\
+\midrule
+3 & SPI SCK          & pin 1 & \pin{PTD5} / SPI1\_SCK \\
+1 & SPI MISO         & pin 2 & \pin{PTD7} / SPI1\_SIN \\
+4 & SPI MOSI         & pin 3 & \pin{PTD6} / SPI1\_SOUT \\
+2 & Vin              & pin 4 & 3.3\,V \\
+7 & SPI SS           & pin 7 & \pin{PTD4} / SPI1\_PCS0 \\
+6 & GND              & pin 8 & GND \\
+\bottomrule
+\end{tabular}
+\caption{Pixy2 to MK64F signal path over SPI1.}
+\end{table}
+
+\noindent The \code{LSC1\_FrameReady} line exposed by the shield was
+disconnected; the Pixy2 library polls over SPI and does not require it.
+
+\subsection{Motor and H-Bridge}
+The drive motor is connected to the internal MC33887APVWR2 H-bridge:
+
+\begin{itemize}
+  \item \code{PWM\_MA\_IN1} $\rightarrow$ \pin{PTC1} (FTM0\_CH0)
+  \item \code{PWM\_MA\_IN2} $\rightarrow$ \pin{PTC4} (FTM0\_CH3)
+  \item \code{EN\_MOT} $\rightarrow$ \pin{PTA17} --- enable, active high
+  \item \code{D1\_MA} $\rightarrow$ \pin{PTA15} --- direction
+  \item \code{D1\_MB} $\rightarrow$ \pin{PTA16} --- disable
+  \item \code{FAULT\_MA} $\rightarrow$ \pin{PTB16}, \code{FAULT\_MB} $\rightarrow$ \pin{PTB17}
+  \item \code{I\_MB} $\rightarrow$ \pin{PTB1} / ADC0\_SE9 --- current feedback
+\end{itemize}
+
+\subsection{Steering Servos}
+\begin{itemize}
+  \item \code{PWM\_Servo1} $\rightarrow$ \pin{PTB18} (FTM2\_CH0)
+  \item \code{PWM\_Servo2} $\rightarrow$ \pin{PTB19} (FTM2\_CH1)
+\end{itemize}
+
+\subsection{Inertial Sensors}
+\begin{itemize}
+  \item Accelerometer and magnetometer interrupts: \pin{PTB2}, \pin{PTB3}
+  \item Gyroscope interrupts: \pin{PTD0}, \pin{PTD1}
+  \item Shared I2C0 bus: \pin{PTE24} (SCL), \pin{PTE25} (SDA)
+\end{itemize}
+
+\begin{keypoint}[A useful discovery in the framework]
+\code{mGyro.c} calls \code{iI2C\_Config()}, and inspection of
+\code{mAccelMagneto.c} shows it calls the same function. The I\textsuperscript{2}C
+interface configures the ports of the gyroscope, the accelerometer and the
+magnetometer together --- all three devices share the bus, so bringing up one
+brings up all of them.
+\end{keypoint}
+
+\section{Conclusion}
+The distinction between pin, signal, interface and bus is the foundation on
+which every later configuration decision rests. With the vocabulary fixed and
+the complete signal path of each component identified, the next task is to
+configure the microcontroller's internal multiplexer so that each pin carries
+the function this vehicle requires --- the subject of Report 01.
+
+\end{document}

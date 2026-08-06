@@ -1,0 +1,193 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{Pin Multiplexing Configuration}
+\reportsubtitle{Adapting the FRDM-K64F SDK to the RDDRONE-CUPK64 shield}
+\reportnumber{01}
+\reportdate{December 2025}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Context}
+The RDDRONE-CUPK64 is built around the NXP MK64FN1M0 microcontroller, but NXP
+publishes no MCUXpresso SDK for the shield itself. Following the NXP Cup
+guidance, the SDK for the FRDM-K64F evaluation board is used instead: the two
+boards share the same silicon, so the drivers are correct.
+
+The peripherals are not. The FRDM-K64F SDK ships with pin assignments for the
+evaluation board's own hardware, and several of those assignments collide with
+the motor driver on our shield. This report documents the complete rewrite of
+\code{pin\_mux.c} required to resolve them.
+
+\section{The Multiplexer}
+Each pin of the MK64F is backed by a multiplexer selecting one of eight
+alternative functions, ALT0 to ALT7:
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Alternative} & \textbf{Typical function} \\
+\midrule
+ALT0 & Analog / ADC, digital buffer disabled \\
+ALT1 & GPIO \\
+ALT2 & SPI and communication peripherals \\
+ALT3 & UART, PWM, trace \\
+ALT4 & Timers and PWM \\
+ALT5--ALT7 & Special functions \\
+\bottomrule
+\end{tabular}
+\caption{Alternative function groups on the MK64F.}
+\end{table}
+
+\noindent The exact meaning is per-pin. \pin{PTD5}, for example, can be GPIO, a
+UART line, SPI1\_SCK or FTM0\_CH5. The Pixy2 requires SPI1\_SCK, which on that
+pin is ALT2.
+
+\subsection{SDK call versus raw register}
+Each pin owns a 32-bit Pin Control Register, \code{PCR}, whose \code{MUX} field
+holds the alternative number.
+
+\begin{lstlisting}[language=C,caption={Equivalent formulations.}]
+/* SDK */
+PORT_SetPinMux(PORTD, 5U, kPORT_MuxAlt2);
+
+/* Raw register - identical effect */
+PORTD->PCR[5] = (PORTD->PCR[5] & ~PORT_PCR_MUX_MASK) | PORT_PCR_MUX(2);
+\end{lstlisting}
+
+\noindent The raw form masks rather than overwrites, preserving the pull-up and
+drive-strength fields stored in the same register. In
+\code{PORT\_SetPinMux(PORTD, 5U, ...)} the literal \code{5U} is the pin index,
+not the port; the \code{U} suffix marks it unsigned. The constants
+\code{kPORT\_MuxAlt2}, \code{kPORT\_MuxAsGpio} and
+\code{kPORT\_PinDisabledOrAnalog} come from the \code{port\_mux\_t} enumeration
+in \code{fsl\_port.h} and map to 2, 1 and 0 respectively.
+
+\section{The Ethernet Conflict}
+
+\begin{problembox}[Root cause of the initial overheating]
+The generated \code{BOARD\_InitENETPins()} configures the FRDM-K64F Ethernet
+port and in doing so claims:
+\begin{itemize}
+  \item \pin{PTA16} $\rightarrow$ Ethernet TXD0
+  \item \pin{PTA17} $\rightarrow$ Ethernet TXD1
+  \item \pin{PTB1} $\rightarrow$ Ethernet MDC
+\end{itemize}
+On the RDDRONE-CUPK64 these three pins carry the H-bridge disable line, the
+H-bridge enable line and the motor current sense input. With Ethernet driving
+them, the motor driver receives signals it was never designed to accept, the
+enable line settles into an undefined state, and the device dissipates power
+continuously. The first power-on test produced abnormal heating of the board
+before a single line of application code had been written.
+\end{problembox}
+
+\begin{solutionbox}[Resolution]
+\code{BOARD\_InitENETPins()} was removed in its entirety. Nothing in
+\code{BOARD\_InitBootPins()} calls it, so deleting the definition is safe.
+\code{BOARD\_InitSDHCPins()} and \code{BOARD\_InitUSBPins()} were removed on the
+same grounds --- the vehicle has neither an SD card nor a USB device --- which
+also eliminated several hundred lines of unused configuration.
+\end{solutionbox}
+
+\section{Final Pin Assignment}
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Subsystem} & \textbf{Pin} & \textbf{Configuration} & \textbf{Role} \\
+\midrule
+Motor / H-bridge & \pin{PTC1}  & ALT4 (FTM0\_CH0) & PWM forward (IN1) \\
+                 & \pin{PTC4}  & ALT4 (FTM0\_CH3) & PWM reverse (IN2) \\
+                 & \pin{PTA15} & GPIO output & Direction (D1\_MA) \\
+                 & \pin{PTA16} & GPIO output & Driver disable (D1\_MB) \\
+                 & \pin{PTA17} & GPIO output & Enable (EN\_MOT) \\
+                 & \pin{PTB16} & GPIO input  & Fault status A \\
+                 & \pin{PTB17} & GPIO input  & Fault status B \\
+                 & \pin{PTB1}  & ALT0 (ADC0\_SE9) & Current sense \\
+\midrule
+Pixy2 (SPI1)     & \pin{PTD4}  & ALT2 (SPI1\_PCS0) & Chip select \\
+                 & \pin{PTD5}  & ALT2 (SPI1\_SCK)  & Clock \\
+                 & \pin{PTD6}  & ALT2 (SPI1\_MOSI) & MCU to camera \\
+                 & \pin{PTD7}  & ALT2 (SPI1\_MISO) & Camera to MCU \\
+\midrule
+Servos           & \pin{PTB18} & ALT3 (FTM2\_CH0) & Servo channel 0 \\
+                 & \pin{PTB19} & ALT3 (FTM2\_CH1) & Servo channel 1 \\
+\midrule
+Ultrasonic       & \pin{PTB10} & GPIO output & Trigger \\
+                 & \pin{PTB11} & GPIO input  & Echo \\
+\midrule
+Switches         & \pin{PTC9}--\pin{PTC12} & GPIO input, pull-up & SW1--SW4 \\
+\midrule
+Status LEDs      & \pin{PTB21} & GPIO output & Blue \\
+                 & \pin{PTB22} & GPIO output & Red \\
+                 & \pin{PTE26} & GPIO output & Green \\
+\midrule
+IMU (I2C0)       & \pin{PTE24} & ALT5 (I2C0\_SCL) & Clock, open drain \\
+                 & \pin{PTE25} & ALT5 (I2C0\_SDA) & Data, open drain \\
+\midrule
+Debug            & \pin{PTA2}  & ALT7 & SWO trace \\
+\bottomrule
+\end{tabular}
+\caption{Complete routing implemented in \code{pin\_mux.c}.}
+\end{table}
+
+\begin{keypoint}[Pins configured elsewhere]
+\pin{PTD4}--\pin{PTD7} and \pin{PTB18}--\pin{PTB19} do not appear in the final
+\code{pin\_mux.c}. In the ARC framework the low-level drivers configure their
+own pins: \code{iSpi.c} muxes the SPI1 group when \code{mSpi\_Open()} runs, and
+\code{iFlextimer.c} muxes the FTM2 group when the servo timer starts. This is
+correct behaviour and not an omission --- a point worth recording, because it
+costs time to rediscover.
+\end{keypoint}
+
+\section{Implementation}
+
+\begin{lstlisting}[language=C,caption={Motor and fault pin configuration in \code{BOARD\_InitPins()}.}]
+/* H-bridge control lines */
+PORT_SetPinMux(PORTA, 15U, kPORT_MuxAsGpio);   /* D1_MA  */
+PORT_SetPinMux(PORTA, 16U, kPORT_MuxAsGpio);   /* D1_MB  */
+PORT_SetPinMux(PORTA, 17U, kPORT_MuxAsGpio);   /* EN_MOT */
+
+/* Motor PWM pair - both inputs are timer channels */
+PORT_SetPinMux(PORTC, 1U, kPORT_MuxAlt4);      /* FTM0_CH0 */
+PORT_SetPinMux(PORTC, 4U, kPORT_MuxAlt4);      /* FTM0_CH3 */
+
+/* Fault status. Without these two lines the SDK leaves the pins
+   on UART0 (ALT3) and the fault signals read as noise.        */
+PORT_SetPinMux(PORTB, 16U, kPORT_MuxAsGpio);
+PORT_SetPinMux(PORTB, 17U, kPORT_MuxAsGpio);
+\end{lstlisting}
+
+\subsection{Motor channel selection}
+The shield exposes two motor channels. The first implementation used the Motor
+B pair with \pin{PTC2} as PWM and \pin{PTC3} as a GPIO direction bit. This
+turns the wheel, but the MC33887 expects \emph{two PWM inputs} whose difference
+encodes both speed and direction; driving one input as a static level discards
+half the available resolution and makes one direction uncontrollable. The final
+configuration uses Motor A with both \pin{PTC1} and \pin{PTC4} on FTM0
+channels.
+
+\section{Verification}
+Configuration was confirmed electrically rather than by inspection.
+
+\begin{lstlisting}[language=C,caption={Direct register toggle for measurement.}]
+GPIOA->PDOR |=  (1U << 17);   /* EN_MOT high */
+GPIOA->PDOR &= ~(1U << 17);   /* EN_MOT low  */
+\end{lstlisting}
+
+\noindent Probing \pin{PTA17} against ground while toggling the bit produced a
+measured \textbf{5.20\,V} on the enable line, confirming that the signal reaches
+the H-bridge through the level shifter and that the pin is under application
+control. A second check confirmed the microcontroller no longer heats when left
+idle, closing out the fault that opened the project.
+
+\section{Conclusion}
+The pin multiplexer has been rewritten from the FRDM-K64F defaults to the
+requirements of the RDDRONE-CUPK64. The Ethernet configuration that claimed the
+motor control pins has been removed, the H-bridge and sensor routing is
+established, and both the electrical behaviour and the thermal behaviour have
+been verified. A second conflict, affecting the fault status pins specifically,
+is treated in Report 04.
+
+\end{document}

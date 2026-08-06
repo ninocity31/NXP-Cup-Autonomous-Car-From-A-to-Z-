@@ -1,0 +1,21 @@
+# MCUXpresso build output
+Debug/
+Release/
+*.o
+*.d
+*.su
+*.axf
+*.map
+
+# LaTeX intermediates
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,113 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{Resolving the UART0 Multiplexing Conflict}
+\reportsubtitle{Recovering PTB16 and PTB17 for H-bridge fault status}
+\reportnumber{04}
+\reportdate{21 January 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Context}
+The motor management module requires the Kinetis K64F to read the fault status
+outputs of the external H-bridge. The schematic assigns:
+
+\begin{itemize}
+  \item \pin{PTB16} --- Fault signal A, digital input.
+  \item \pin{PTB17} --- Fault signal B, digital input.
+\end{itemize}
+
+\noindent The software objective is to configure both as GPIO inputs so that the
+driver's health can be read through \code{iDio\_SetPortDirection}.
+
+\section{Problem Description}
+
+\subsection{Symptoms}
+Two distinct symptoms appeared during initial configuration:
+
+\begin{enumerate}
+  \item \textbf{Configuration tool error.} The MCUXpresso Pin Mux tool displayed
+        a red \emph{Resource Conflict} error and refused to assign
+        \pin{PTB16}/\pin{PTB17} to GPIO.
+  \item \textbf{Runtime failure.} Despite calls to the port data direction
+        register (\code{PDDR}) configuration function, the pins did not behave
+        as logic inputs. Reads returned noise unrelated to the driver state.
+\end{enumerate}
+
+\subsection{Root cause}
+The fault lies in the FRDM-K64F default configuration and, critically, in the
+\emph{order} in which initialisation functions execute.
+
+\begin{itemize}
+  \item By default \pin{PTB16} and \pin{PTB17} are routed to the UART0
+        peripheral, RX and TX, to provide the debug console.
+  \item The generated \code{pin\_mux.c} contains two initialisation functions:
+        \code{BOARD\_InitPins()} for general configuration and
+        \code{BOARD\_InitDEBUG\_UARTPins()} for the serial console.
+  \item \code{BOARD\_InitDEBUG\_UARTPins()} is called \emph{after} the general
+        initialisation.
+\end{itemize}
+
+\begin{problembox}[The mechanism]
+\begin{lstlisting}[language=C]
+void BOARD_InitBootPins(void)
+{
+    BOARD_InitPins();            /* our GPIO configuration runs here */
+    BOARD_InitDEBUG_UARTPins();  /* ...and is overwritten here       */
+}
+\end{lstlisting}
+The multiplexer is forced to ALT3 (UART) after having been set to ALT1 (GPIO).
+The application's configuration is correct, applied, and then destroyed a few
+microseconds later. Nothing in the build output indicates that this has
+happened.
+\end{problembox}
+
+\section{Implemented Solution}
+Two coordinated modifications to \code{pin\_mux.c}.
+
+\subsection{Force GPIO mode}
+Explicit configuration is added inside \code{BOARD\_InitPins()}:
+
+\begin{lstlisting}[language=C,caption={Addition to \code{BOARD\_InitPins}.}]
+void BOARD_InitPins(void)
+{
+    /* ... existing initialisation ... */
+
+    /* Manual configuration for the H-bridge fault lines */
+    PORT_SetPinMux(PORTB, 16U, kPORT_MuxAsGpio);   /* PTB16, pin 62 */
+    PORT_SetPinMux(PORTB, 17U, kPORT_MuxAsGpio);   /* PTB17, pin 63 */
+}
+\end{lstlisting}
+
+\subsection{Disable UART0 routing}
+The overwriting code in \code{BOARD\_InitDEBUG\_UARTPins()} is removed, leaving
+only the clock gate so that nothing else in the port breaks:
+
+\begin{lstlisting}[language=C,caption={Neutralised UART initialisation.}]
+void BOARD_InitDEBUG_UARTPins(void)
+{
+    CLOCK_EnableClock(kCLOCK_PortB);
+
+    /* UART0 routing removed: PTB16 and PTB17 carry the H-bridge
+       fault status on this board and must remain GPIO.          */
+}
+\end{lstlisting}
+
+\begin{keypoint}[Why removal rather than reordering]
+Reordering the two calls would work until the next regeneration of the file by
+the configuration tool. Emptying the function is explicit, self-documenting, and
+survives inspection by anyone who opens the file later. The cost --- loss of the
+serial console --- proved to be no cost at all: subsequent testing showed that
+\code{printf} inside the control loop introduces 100--200\,ms of latency and is
+unusable in any case. Status is instead reported through the Pixy2 RGB LED.
+\end{keypoint}
+
+\section{Conclusion}
+The modification releases \pin{PTB16} and \pin{PTB17} from the UART0 peripheral.
+Both pins are now correctly configured as GPIO (ALT1) and the H-bridge fault
+status signals are readable by software. Together with the Ethernet conflict
+resolved in Report 01, this completes the recovery of the motor control pin
+group from the FRDM-K64F defaults.
+
+\end{document}

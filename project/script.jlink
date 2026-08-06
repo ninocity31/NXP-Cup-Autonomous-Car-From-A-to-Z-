@@ -1,0 +1,7 @@
+ExitOnError 1
+r
+h
+loadfile "C:\Users\souha\Bureau\everything\PRJ\ELT\NXP2025\projet_1\MK64F12_Project\Debug\MK64F12_Project.hex"
+qc
+
+qc

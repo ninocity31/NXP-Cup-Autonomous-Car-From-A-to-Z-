@@ -1,0 +1,248 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{The Fusion Architecture}
+\reportsubtitle{Merging corrected perception with performance control}
+\reportnumber{12}
+\reportdate{18 February 2026}
+\begin{document}
+\maketitle
+\begin{abstract}
+\noindent This document presents the definitive software architecture of the
+autonomous vehicle. This version, designated \emph{Fusion}, resolves the major
+conflicts identified during earlier testing. It combines the high-performance
+control algorithm --- decaying PID, inertia management --- with a corrected
+perception strategy. The objective is to eliminate premature corner entry while
+maintaining high speed and complete hardware safety.
+\end{abstract}
+\tableofcontents
+\newpage
+
+\section{Introduction and Problem Statement}
+Two distinct architectures emerged during the preceding development phases:
+
+\begin{enumerate}
+  \item A \textbf{control} architecture --- a sophisticated PID with speed
+        ramps.
+  \item A \textbf{perception} architecture --- corrections to how camera data is
+        read.
+\end{enumerate}
+
+\noindent The critical problem encountered was excessive corner anticipation, or
+\emph{early apex}: the vehicle began turning before physically entering the
+bend, because the vision algorithm was not reliably distinguishing the most
+distant point of a line from the nearest one.
+
+This report describes the fusion of the two systems into a single robust and
+performant program.
+
+\section{Perception Strategy}
+
+\subsection{The failure of getMainFeatures()}
+The standard Pixy2 API offers a simplified function returning a single principal
+vector. Testing showed this function to be unstable: it sometimes selects
+parasitic vectors arising from reflections, or distant vectors, making the
+lateral error calculation erratic.
+
+\subsection{Vector sorting}
+The new approach is based on raw extraction of all data through
+\code{getAllFeatures()}, followed by intelligent software sorting. The
+underlying physical principle is straightforward: on the camera sensor the $Y$
+axis runs from 0 at the top of the image --- the horizon --- to 51 at the bottom
+--- the bumper. \textbf{The most relevant point for line following is therefore
+the one with the largest $Y$ coordinate.}
+
+\begin{keypoint}[Counting the vectors]
+Equally important is the loop bound over which those vectors are processed. The
+return value of \code{getAllFeatures()} is a bitmask of the feature types found,
+not a quantity. The number of vectors must be read from
+\code{pixy.line.numVectors}. This defect and its consequences are analysed in
+Report 11.
+\end{keypoint}
+
+\section{Analysis of the Fusion Code}
+
+\subsection{Configuration and safety constants}
+These definitions fix the physical parameters and safety thresholds.
+
+\begin{lstlisting}[language=C,caption={Principal constants.}]
+/* 1. NOISE FILTER */
+#define MIN_LINE_LENGTH   12.0f
+
+/* 2. TIMEOUT (emergency stop) */
+#define LOST_TIMEOUT      10
+
+/* TRACK SETTINGS */
+#define CENTER_X          37.0f
+\end{lstlisting}
+
+\noindent\textbf{Technical explanation:}
+
+\begin{itemize}
+  \item \code{MIN\_LINE\_LENGTH} --- a spatial filter. Any vector whose
+        Euclidean norm falls below the threshold is mathematically ignored,
+        removing sunlight reflections and surface marks which generate parasitic
+        micro-vectors.
+  \item \code{LOST\_TIMEOUT} --- if the camera returns no valid line for ten
+        loop cycles, approximately 100\,ms, the robot considers itself lost and
+        triggers an emergency stop rather than continuing into a wall.
+  \item \code{CENTER\_X} --- the optical centre of the Pixy2 frame, whose
+        theoretical value on a 0--78 scale is 39. The working value of 37
+        reflects calibration of the camera mounting, and is the setpoint for the
+        PID.
+\end{itemize}
+
+\subsection{The perception function}
+This function is the core of the Fusion correction, transforming raw data into
+reliable guidance information.
+
+\begin{lstlisting}[language=C,caption={\code{AnalyzeTrack} with sorting and selection.}]
+void AnalyzeTrack(Pixy2SPI_SS &pixy, LineData_t *left, LineData_t *right)
+{
+    /* 1. Request every available vector */
+    pixy.line.getAllFeatures(LINE_VECTOR, 1);
+    int nb = pixy.line.numVectors;
+
+    /* Look for the maximum Y - the point nearest the vehicle */
+    float bestLeftY  = -1.0f;
+    float bestRightY = -1.0f;
+
+    for (int i = 0; i < nb; i++) {
+        float x0 = pixy.line.vectors[i].m_x0;
+        float y0 = pixy.line.vectors[i].m_y0;
+        float x1 = pixy.line.vectors[i].m_x1;
+        float y1 = pixy.line.vectors[i].m_y1;
+
+        /* Head/tail ordering: the larger Y is the nearer point */
+        Point_t p_tail;
+        if (y0 > y1) {
+            p_tail = { x0, y0 };
+        } else {
+            p_tail = { x1, y1 };
+        }
+
+        /* Left/right classification, winner takes all */
+        if (p_tail.x < CENTER_X) {
+            if (p_tail.y > bestLeftY) {
+                left->tail = p_tail;
+                bestLeftY  = p_tail.y;
+                left->valid = true;
+            }
+        }
+        /* ... same logic for the right edge ... */
+    }
+}
+\end{lstlisting}
+
+\noindent\textbf{Technical explanation:}
+
+\begin{itemize}
+  \item \textbf{Ordering.} The camera sometimes delivers vectors with their
+        endpoints reversed. Comparing the $Y$ coordinates and defining the point
+        with the larger $Y$ as the tail guarantees that lateral error is
+        computed from the nearest point.
+  \item \textbf{Selection.} If several lines are visible on one side --- noise
+        or an intersection --- the algorithm retains only the one nearest the
+        wheels. This ensures the controller responds to the road immediately
+        ahead, not to the road two metres away.
+\end{itemize}
+
+\section{The Control Loop}
+
+\subsection{Curvature estimation}
+\begin{lstlisting}[language=C,caption={Normalised asymmetry and sensor fusion.}]
+float lengthAsymmetry = (LineL.length - LineR.length)
+                      / (LineR.length + LineL.length + 1.0f);
+
+curvatureRaw = (angleMean * 0.6f) + (lengthAsymmetry * 1.6f);
+\end{lstlisting}
+
+\noindent In a bend the inner line becomes short and the outer line long. The
+asymmetry detects this before the vehicle is displaced from the centre, which is
+what permits braking before the corner.
+
+\subsection{Apex logic}
+\begin{lstlisting}[language=C,caption={Racing line by setpoint displacement.}]
+float targetOffset = 0.0f;
+
+/* Strong right-hand corner: aim right, toward the apex */
+if (Car.curvature > 0.35f)        targetOffset = -12.0f;
+/* Strong left-hand corner: aim left */
+else if (Car.curvature < -0.35f)  targetOffset =  12.0f;
+
+error = (centerPos - CENTER_X) - targetOffset;
+\end{lstlisting}
+
+\noindent Rather than aiming naively at the centre, the algorithm displaces the
+target twelve pixels toward the inside of the detected bend, allowing the
+vehicle to cut the corner and reducing the centrifugal force it experiences.
+
+\subsection{The decaying PID}
+\begin{lstlisting}[language=C,caption={Controller with active forgetting.}]
+/* P and D terms */
+float P = error * 0.040f;
+float D = (error - prevError) * 0.050f;
+
+/* I term with decay */
+integral = integral * 0.90f;
+integral += error * 0.002f;
+
+float rawSteering = P + D + integral;
+\end{lstlisting}
+
+\noindent\textbf{Technical explanation:}
+
+\begin{itemize}
+  \item $K_d > K_p$. The derivative gain exceeds the proportional gain. This is
+        atypical but necessary to compensate for the 15\,ms latency of image
+        processing; the derivative term predicts the future error.
+  \item \textbf{Integral decay.} Multiplying the integral by 0.90 on every cycle
+        forces accumulated error to disappear rapidly on a straight, removing
+        the waddling effect on corner exit without preventing correction of
+        static error in extended curves.
+\end{itemize}
+
+\subsection{Speed management and inertia}
+\begin{lstlisting}[language=C,caption={Curvature-scaled target with asymmetric ramps.}]
+/* 1. Target speed, inverse to curvature */
+speedTarget = MAX_SPEED - (abs(curvature) * COEFF);
+
+/* 2. Ramps - traction control */
+if (speedTarget > currentSpeed)
+    currentSpeed += 0.02f;    /* gentle acceleration */
+else
+    currentSpeed -= 0.10f;    /* aggressive braking  */
+\end{lstlisting}
+
+\noindent Speed is never applied instantaneously, which would break traction.
+The gentle acceleration rate preserves grip; the rapid braking rate guarantees
+corner entry at a safe speed.
+
+\subsection{Hardware protection}
+\begin{lstlisting}[language=C,caption={Output filter and rate limit.}]
+/* Smoothing filter (low pass) */
+filteredSteering = (filteredSteering * 0.4f) + (rawSteering * 0.6f);
+
+/* Loop pause (rate limiting) */
+mDelay_DelayMs(10);
+\end{lstlisting}
+
+\noindent The low-pass filter prevents the abrupt directional changes ---
+$+1.0$ to $-1.0$ --- that would destroy the servo gear train. The 10\,ms delay
+limits the refresh rate to 100\,Hz, above which analog servos overheat.
+
+\section{Conclusion}
+The architecture presented in this report is a robust synthesis:
+
+\begin{itemize}
+  \item \textbf{Perception} is corrected by vector sorting on $Y_{max}$ and by
+        driving the processing loop from the true vector count, guaranteeing
+        that the vehicle responds to the immediate reality of the track.
+  \item \textbf{Control} is optimised by the decaying PID and the inertia ramps,
+        producing fluid, racing-style behaviour.
+  \item \textbf{Safety} is ensured by software filters protecting the power
+        electronics against overload.
+\end{itemize}
+
+\noindent This code is validated for competition.
+
+\end{document}

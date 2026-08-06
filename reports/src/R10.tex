@@ -1,0 +1,234 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{Hardware Failure Analysis and Performance Control}
+\reportsubtitle{The R28 incident, PID tuning, speed dynamics and driver conflicts}
+\reportnumber{10}
+\reportdate{30 January 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Introduction}
+This report documents the engineering work carried out to move the vehicle
+control software from an unstable state --- one actively dangerous to the
+hardware --- to a robust and performant solution. It covers a component failure
+and its physical analysis, signal processing, machine vision correction, control
+theory, and two software implementation problems.
+
+\section{Hardware Protection and Failure Analysis}
+
+\subsection{The R28 incident}
+Early in development a significant hardware failure occurred: the 1\,$\Omega$
+protection resistor R28, on the servo supply line, burned open.
+
+\subsubsection{Physical analysis}
+The failure was caused by an aggressive software command without limitation,
+producing either a mechanical stall or high-frequency oscillation of the servo.
+
+\noindent\textbf{Given:}
+\begin{itemize}
+  \item Resistance $R = 1\,\Omega$
+  \item Stall current $I \approx 2.0$\,A
+\end{itemize}
+
+\noindent The dissipated power follows Joule's law:
+
+\begin{equation}
+P = R \cdot I^2 = 1 \times (2)^2 = 4 \text{ W}
+\end{equation}
+
+\begin{problembox}[The margin was never there]
+A standard surface-mount resistor of this size dissipates approximately
+0.25\,W. At 4\,W the component was operating at \textbf{sixteen times} its
+rating. Thermal destruction was not a matter of chance; the physics permitted no
+other outcome.
+\end{problembox}
+
+\subsection{Software mitigation}
+To prevent recurrence, a strict software limit is applied before any command
+reaches the PWM driver:
+
+\begin{lstlisting}[language=C,caption={Mechanical protection by saturation.}]
+#define SERVO_MAX_LIMIT 0.85f   /* limit to 85% of travel */
+
+if (filteredSteering >  SERVO_MAX_LIMIT) filteredSteering =  SERVO_MAX_LIMIT;
+if (filteredSteering < -SERVO_MAX_LIMIT) filteredSteering = -SERVO_MAX_LIMIT;
+\end{lstlisting}
+
+\noindent Once mechanical testing confirmed that the wheels do not contact the
+chassis at full travel, this limit was raised to 1.00, retaining the temporal
+filtering to suppress current peaks.
+
+\section{Signal Processing}
+
+\subsection{Jitter}
+The raw output of the PID controller is subject to digital noise from the Pixy2
+camera. Sending this signal directly to the servo produced violent trembling,
+overheating and premature gear wear.
+
+\subsection{Exponential low-pass filter}
+An intermediate variable \code{filteredSteering} acts as an inertial buffer --- a
+discrete implementation of a first-order low-pass filter.
+
+\begin{equation}
+y[n] = \alpha \cdot y[n-1] + (1 - \alpha) \cdot x[n]
+\end{equation}
+
+\noindent where $y[n]$ is the command sent to the servo, $y[n-1]$ the previous
+command, $x[n]$ the new PID output, and $\alpha = 0.4$ the inertia coefficient.
+
+\begin{lstlisting}[language=C,caption={Implementation.}]
+/* 0.4 memory / 0.6 reaction */
+filteredSteering = (filteredSteering * 0.4f) + (rawSteering * 0.6f);
+\end{lstlisting}
+
+\noindent The filter smooths the servo response, protects the mechanism, and
+improves grip by simulating the inertia of a real steering wheel.
+
+\section{Machine Vision}
+
+\subsection{Excessive anticipation}
+The vehicle exhibited a tendency to cut corners too early. Analysis showed that
+the Pixy2 delivers vectors whose endpoints are not ordered: the point used as
+the tail for the error calculation sometimes corresponded to the most distant
+point in the image, distorting the perception of actual position.
+
+\subsection{Vector sorting}
+The \code{AnalyzeTrack} function was rewritten to force the code to use the
+lowest point in the image --- the point nearest the wheels --- as its reference.
+
+\subsubsection{Sorting logic}
+In the Pixy frame $Y = 0$ is at the top of the image and $Y = 51$ at the bottom,
+so the larger $Y$ is always the nearer point.
+
+\begin{lstlisting}[language=C,caption={Endpoint ordering by proximity.}]
+Point_t p_bottom, p_top;
+
+if (y0 > y1) {
+    p_bottom = { x0, y0 };    /* y0 is lower in the image, nearer */
+    p_top    = { x1, y1 };
+} else {
+    p_bottom = { x1, y1 };
+    p_top    = { x0, y0 };
+}
+\end{lstlisting}
+
+\noindent This guarantees that lateral error is computed relative to the
+physical position of the vehicle rather than the road a metre ahead.
+
+\subsection{Alternative considered: polynomial regression}
+A least-squares approach was evaluated, fitting the road with:
+
+\begin{equation}
+x = a y^2 + b y + c
+\end{equation}
+
+\noindent Although theoretically more precise, this method was set aside in
+favour of vector sorting, which proved more robust against the partial line
+losses that occur constantly under racing conditions.
+
+\section{Control Theory: PID Tuning}
+
+\subsection{Architecture}
+Lateral control uses a classical PID corrector optimised for the fast dynamics
+of the vehicle:
+
+\begin{equation}
+u(t) = K_p\,e(t) + K_d\,\frac{de(t)}{dt} + K_i\!\int\! e(t)\,dt
+\end{equation}
+
+\subsection{Final gains}
+An empirical approach determined the following values.
+
+\subsubsection{Proportional gain, $K_p = 0.040$}
+Determines responsiveness. This value gives a decisive response without
+excessive oscillation on a straight.
+
+\subsubsection{Derivative gain, $K_d = 0.050$}
+The damping term. Unlike conventional thermal systems, here $K_d > K_p$, a
+ratio of 1.25.
+
+\begin{keypoint}[Why the ratio is unusual]
+The elevated ratio compensates for the latency of the image processing loop,
+approximately 15\,ms. The derivative term predicts the future error and
+stabilises the steering before oscillation can begin. The general rule follows:
+the greater the latency in the loop, the more derivative action is required
+relative to proportional action.
+\end{keypoint}
+
+\subsubsection{Integral gain, $K_i = 0.002$}
+Deliberately small, and coupled with the integral decay factor of 0.90, to
+correct static error in extended curves without producing windup.
+
+\subsection{Tuning procedure}
+The recommended sequence, changing one parameter at a time:
+
+\begin{enumerate}
+  \item Set \code{APEX\_OFFSET} to 0, disabling the racing line temporarily.
+  \item Set $K_i = 0$ and $K_d = 0.01$.
+  \item Adjust $K_p$ --- beginning around 0.015 --- increasing in steps of 0.002
+        until line following is stable.
+  \item Increase $K_d$ progressively to damp the residual oscillation.
+  \item Add a small $K_i$, of the order 0.001 to 0.002, to eliminate static
+        error in extended curves.
+  \item Restore \code{APEX\_OFFSET} and adjust for the track.
+\end{enumerate}
+
+\section{Speed Dynamics}
+
+\subsection{Curvature to speed coupling}
+Target speed is computed inversely to estimated road curvature:
+
+\begin{equation}
+V_{target} = V_{max} - (K_{brake} \times |\kappa|)
+\end{equation}
+
+\subsection{Inertia management by ramps}
+To prevent wheelspin under acceleration and guarantee effective braking,
+asymmetric ramps are used:
+
+\begin{lstlisting}[language=C,caption={Asymmetric acceleration and braking rates.}]
+#define ACCEL_RATE 0.02f   /* gentle acceleration - traction control */
+#define BRAKE_RATE 0.10f   /* aggressive braking  - corner entry     */
+
+if (targetSpeed > currentSpeed)
+    currentSpeed += ACCEL_RATE;
+else
+    currentSpeed -= BRAKE_RATE;
+\end{lstlisting}
+
+\noindent The asymmetry --- five times faster to decelerate than accelerate ---
+reflects the asymmetry of the consequences: accelerating too quickly costs
+traction, while braking too slowly costs the corner. Slowing in bends also
+increases the effectiveness of the electronic differential.
+
+\section{Software Implementation Problems}
+
+\subsection{C and C++ conflict in the drivers}
+A persistent compilation error in \code{iFlextimer.c} was traced to the
+inclusion of C++ headers, wrapped in \code{extern "C"}, within a C source file.
+The resolution was a complete cleanup of \code{iFlextimer.c} to contain only
+pure C conforming to the MK64F12 specification.
+
+\subsection{The timing function}
+The absence of \code{mDelay\_DelayMs} from the supplied library was initially
+worked around with a busy-wait loop of assembler \code{NOP} instructions, then
+corrected properly by reimplementing the function on the PIT hardware timers.
+The busy-wait version drifts with compiler optimisation settings; the timer
+version does not.
+
+\section{Conclusion}
+The resulting system integrates:
+
+\begin{itemize}
+  \item active hardware protection --- servo limits and emergency stops;
+  \item robust perception --- noise filtering and vector sorting;
+  \item optimal control --- PID tuned with $K_d > K_p$ and dynamic speed
+        management.
+\end{itemize}
+
+\noindent The vehicle is now able to reach maximum speed on straights while
+negotiating tight corners accurately, without risk to the power electronics.
+
+\end{document}

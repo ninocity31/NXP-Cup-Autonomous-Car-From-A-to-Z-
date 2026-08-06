@@ -1,0 +1,204 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{Pixy2 Line Tracking in C++}
+\reportsubtitle{Feature structures, memory management, and the vector count defect}
+\reportnumber{11}
+\reportdate{14 February 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Introduction}
+This report examines the integration of the Pixy2 camera, specifically the line
+tracking API: how lines are acquired, the format of the returned features,
+memory management using C++ containers, and the technical justification for the
+transition from \code{getMainFeatures()} to \code{getAllFeatures()}.
+
+It also documents a defect in how the returned data was being counted --- a
+defect which silently limited the perception system to a single detected vector
+and which was not identified until late in the project.
+
+\section{Line Tracking Features}
+Unlike object tracking, which returns blocks, the Pixy2 line algorithm detects
+straight segments which it calls \term{Vectors}. These should not be confused
+with the C++ \code{std::vector} container.
+
+The camera analyses the image and returns a raw data structure of integers,
+generally 8-bit unsigned. A line object contains:
+
+\begin{itemize}
+  \item \code{m\_x0}, \code{m\_y0} --- coordinates of the start of the line, the
+        \emph{tail}, generally the lowest point in the image and nearest the
+        robot.
+  \item \code{m\_x1}, \code{m\_y1} --- coordinates of the end of the line, the
+        \emph{head}, the most distant point.
+  \item \code{m\_index} --- a tracking identifier. The camera attempts to keep
+        the same number for a given line between frames.
+  \item \code{m\_flags} --- status indicators, including whether the segment
+        forms part of an intersection.
+\end{itemize}
+
+\section{Data Storage}
+
+\subsection{The limitation of fixed arrays}
+In C++ one could declare a fixed array to hold the detected lines, for example
+\code{Vector myLines[5];}. In computer vision, however, the number of detected
+elements varies from millisecond to millisecond. One image may contain no lines
+at all while the next, at a junction, may contain six. A fixed-size array risks
+either wasting memory or causing program failure through overflow --- and on a
+microcontroller an overflow does not raise a tidy exception; it corrupts
+whatever occupies the adjacent memory.
+
+\subsection{The C++ solution}
+The standard and safe approach is the \code{std::vector} container: a dynamic
+array that grows automatically as required.
+
+\begin{lstlisting}[language=C++,caption={Dynamic storage of detected lines.}]
+#include <vector>
+
+/* 1. Request all line features from the camera */
+pixy.line.getAllFeatures();
+
+/* 2. Create a dynamic container */
+std::vector<Vector> detectedLines;
+
+/* 3. Copy each detected line */
+for (int i = 0; i < pixy.line.numVectors; i++) {
+    detectedLines.push_back(pixy.line.vectors[i]);
+}
+\end{lstlisting}
+
+\noindent \code{push\_back()} manages the memory, so the full visual context can
+be retained without manual allocation. Note the loop bound --- the subject of
+Section 5.
+
+\section{From getMain to getAll}
+
+\subsection{The problem with getMainFeatures()}
+The API offers \code{getMainFeatures()}, designed for simplicity: the camera
+itself chooses which line is the principal one for the robot to follow ---
+generally the thickest, or the one originating at the bottom of the image ---
+and discards the rest.
+
+In complex scenarios --- intersections, damaged lines, parasitic reflections ---
+the internal algorithm frequently chooses wrongly. If the camera loses the true
+line for a quarter of a second, \code{getMainFeatures()} abruptly returns a
+spurious line. The robot then makes a violent deviation or turns on the spot,
+because the intelligence and the decision have been delegated entirely to the
+camera.
+
+\subsection{The solution: getAllFeatures()}
+To regain control, \code{getAllFeatures()} is used instead. This function returns
+every line detected in the image. Holding all the data, the software can
+implement its own filters:
+
+\begin{itemize}
+  \item ignore small parasitic lines, by computing the distance between
+        $(x_0,y_0)$ and $(x_1,y_1)$;
+  \item select the line whose angle corresponds to the current trajectory of the
+        robot;
+  \item handle intersections deliberately rather than by default.
+\end{itemize}
+
+\noindent The intelligence moves from the camera into the ARM Cortex-M4, which
+is where it belongs.
+
+\section{The Vector Count Defect}
+
+\subsection{Symptom}
+Following the change to \code{getAllFeatures()}, behaviour on track remained
+erratic in a manner that resisted every tuning adjustment. Lane centring
+appeared never to engage; the vehicle behaved as though only one track edge was
+ever visible, even on wide straights where both were plainly in view.
+
+\subsection{Root cause}
+The loop bound was taken from the return value of the acquisition call:
+
+\begin{lstlisting}[language=C++,caption={The defective pattern.}]
+int nb = pixy.line.getAllFeatures(LINE_VECTOR, 1);
+
+for (int i = 0; i < nb; i++) {
+    /* process vectors[i] */
+}
+\end{lstlisting}
+
+\noindent Inspection of \code{Pixy2Line.h} shows that this return value is not a
+count. It is a bitmask indicating which \emph{types} of feature were found:
+
+\begin{lstlisting}[language=C++,caption={Construction of the return value in the library.}]
+if (ftype == LINE_VECTOR) {
+    vectors    = (Vector *)fdata;
+    numVectors = fsize / sizeof(Vector);
+    res |= LINE_VECTOR;                    /* a flag, not a tally */
+}
+else if (ftype == LINE_INTERSECTION) {
+    res |= LINE_INTERSECTION;
+}
+\end{lstlisting}
+
+\noindent with the flag constants defined as:
+
+\begin{lstlisting}[language=C++]
+#define LINE_VECTOR        0x01
+#define LINE_INTERSECTION  0x02
+#define LINE_BARCODE       0x04
+\end{lstlisting}
+
+\begin{problembox}[Consequence]
+Requesting vectors and finding any returns \code{0x01} --- the value 1 ---
+whether the camera detected one vector or six. The loop bound was therefore
+always 1, and the software examined \code{vectors[0]} and nothing else on every
+frame.
+
+Since one vector cannot be two lane edges, the left and right edges were never
+simultaneously valid. Lane centring could not function, the length-asymmetry
+curvature estimator had no second line to compare against, and the entire
+filtering and selection architecture described in Section 4 was operating on a
+single input.
+\end{problembox}
+
+\subsection{Correction}
+The true count is a public member of the object, populated by the library at the
+same moment the buffer is filled:
+
+\begin{lstlisting}[language=C++,caption={Correct acquisition.}]
+pixy.line.getAllFeatures(LINE_VECTOR, 1);   /* return value not a count */
+
+int nb = pixy.line.numVectors;              /* the actual number of vectors */
+\end{lstlisting}
+
+\begin{solutionbox}[Result]
+With the correct bound in place, both lane edges become available on the same
+frame. Lane centring engages, the asymmetry estimator produces meaningful
+curvature, and predictive braking operates before corner entry rather than
+during it.
+\end{solutionbox}
+
+\noindent The return value remains useful for a different purpose --- testing
+whether a feature type was present at all:
+
+\begin{lstlisting}[language=C++,caption={Correct use of the return value.}]
+int8_t found = pixy.line.getAllFeatures(LINE_ALL_FEATURES, 1);
+
+if (found & LINE_VECTOR)       { /* at least one vector this frame */ }
+if (found & LINE_INTERSECTION) { /* the vehicle is at a junction   */ }
+\end{lstlisting}
+
+\begin{keypoint}[Methodological observation]
+The defect produced no crash, no warning and no diagnostic output. Every
+resulting symptom resembled a control-tuning problem, and considerable effort
+was spent adjusting gains that were never at fault. When a control loop
+misbehaves in a way that tuning does not correct, the perception layer should be
+instrumented and inspected before any further tuning is attempted.
+\end{keypoint}
+
+\section{Conclusion}
+Adopting \code{getAllFeatures()} with dynamic storage, and correcting the count
+from which the processing loop is driven, substantially improved the stability
+of line following. By no longer delegating line selection to the basic logic of
+the camera, and by ensuring that all detected vectors are actually processed, a
+robust C++ architecture is established --- ready for the advanced filtering
+algorithms that depend on it.
+
+\end{document}

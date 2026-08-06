@@ -1,0 +1,202 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{Corner Prediction and the Electronic Differential}
+\reportsubtitle{First predictive control algorithm and remaining build conflicts}
+\reportnumber{05}
+\reportdate{26 January 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Objective}
+This report covers the transition from a basic line-following program to a first
+performance-oriented algorithm incorporating an electronic differential and
+corner anticipation, together with the remaining hardware configuration
+conflicts encountered along the way.
+
+\section{Configuration and Build Conflicts}
+
+\subsection{Locating the switches}
+The starter code referenced \code{kSw1}, \code{kSw2} and related identifiers
+that were undefined in the FRDM-K64F configuration.
+
+\begin{itemize}
+  \item \textbf{Problem:} definitions for the shield's configuration switches
+        were absent.
+  \item \textbf{Investigation:} \pin{PTB11} was tried first, then \pin{PTC16},
+        before tracing the shield by hand confirmed the switches are physically
+        connected to \pin{PTC9}, \pin{PTC10}, \pin{PTC11} and \pin{PTC12}.
+\end{itemize}
+
+\begin{keypoint}[A consequence discovered later]
+\pin{PTB11} is not a harmless wrong guess. It is subsequently required as the
+echo input of the ultrasonic obstacle sensor. A stale switch definition left on
+that pin would have placed two subsystems on one input, producing a fault that
+appears only once obstacle detection is added.
+\end{keypoint}
+
+\subsection{Compilation errors in pin\_mux.c}
+Three blocking errors were encountered and resolved:
+
+\begin{enumerate}
+  \item \textbf{Duplicate function definition.} \code{BOARD\_InitButtonsPins}
+        appeared twice in the file. The redundant copy was deleted, retaining
+        only the \pin{PTC9}--\pin{PTC12} version.
+  \item \textbf{Typographic error in the Ethernet block.} A spurious space in
+        \code{kPORT\_LowDrive strength} instead of
+        \code{kPORT\_LowDriveStrength}. The compiler reports an undeclared
+        identifier and points at an unhelpful location. Removing the Ethernet
+        configuration entirely, as described in Report 01, eliminates this
+        error as a side effect.
+  \item \textbf{Undeclared macro.} \code{SOPT2\_RMIISRC\_EXTAL} is referenced by
+        the clock configuration but not defined in this SDK version. It was
+        replaced by its numeric value, \code{0U}.
+\end{enumerate}
+
+\subsection{Macro collision in pin\_mux.h}
+A critical warning indicated that \code{BOARD\_SW3\_GPIO} was being redefined.
+
+\begin{itemize}
+  \item \textbf{Cause:} the standard \code{board.h} already defines SW3 on
+        port A, corresponding to the evaluation board's own push-button. The
+        shield places its switches on port C.
+  \item \textbf{Solution:} the \code{\#undef} directive forces the preprocessor
+        to discard the default before the project definition is applied.
+\end{itemize}
+
+\begin{lstlisting}[language=C,caption={Correction in \code{pin\_mux.h}.}]
+#undef  BOARD_SW3_GPIO
+#undef  BOARD_SW3_PORT
+#undef  BOARD_SW3_PIN
+
+#define BOARD_SW3_GPIO GPIOC
+#define BOARD_SW3_PORT PORTC
+#define BOARD_SW3_PIN  11U
+\end{lstlisting}
+
+\section{The Control Algorithm}
+
+\subsection{Concept}
+The objective is to reproduce three behaviours of a human driver:
+
+\begin{itemize}
+  \item \textbf{Vision (look-ahead):} look far. If the detected line appears
+        short on the vertical axis, a corner is approaching, so brake before
+        turning.
+  \item \textbf{Steering (cubic law):} steer in proportion to lateral error,
+        but with an exponential sensitivity that stabilises straight-line
+        behaviour.
+  \item \textbf{Action (differential):} accelerate the outer wheel and slow the
+        inner wheel to help the chassis rotate.
+\end{itemize}
+
+\subsection{Mathematical formulation}
+
+\paragraph{Steering.}
+\begin{equation}
+u = \left(\frac{\epsilon_x}{S}\right)^{3}, \qquad S = 36.0
+\end{equation}
+
+\noindent Cubing produces a very small command for small errors, giving a stable
+straight line, and a strong command for large errors, giving a sharp corner
+response.
+
+\paragraph{Adaptive speed.}
+\begin{equation}
+f_{vision} = \frac{L_y}{40}
+\end{equation}
+
+\noindent If the line exceeds 40 pixels in height the factor saturates at 1.0
+and the vehicle runs at full speed. As the line shortens the factor falls and
+the vehicle slows.
+
+\paragraph{Electronic differential.}
+\begin{equation}
+V_{left} = V + (u \times K_{diff}), \qquad V_{right} = V - (u \times K_{diff})
+\end{equation}
+
+\section{Implementation}
+
+\subsection{Tuning constants}
+\begin{lstlisting}[language=C,caption={Behavioural parameters.}]
+#define MOYENNAGE       4       /* moving-average window            */
+#define VITESSE_BASE    0.55f   /* straight-line target speed       */
+#define COEFF_DIFF      0.15f   /* electronic differential strength */
+#define SENSIBILITE_X   36.0f   /* steering law divisor             */
+\end{lstlisting}
+
+\subsection{Acquisition and geometry}
+\begin{lstlisting}[language=C,caption={Reading the principal vector.}]
+int features = pixy.line.getMainFeatures(LINE_VECTOR, 1);
+
+if (features > 0) {
+    XTail1 = pixy.line.vectors[0].m_x0;
+    XHead1 = pixy.line.vectors[0].m_x1;
+    /* ... YTail1, YHead1 ... */
+
+    int currentErrorX = (int)XTail1 - (int)XHead1;
+    int currentLenY   = abs((int)YTail1 - (int)YHead1);
+}
+\end{lstlisting}
+
+\noindent \code{ErrorX} gives the lateral displacement relative to the line;
+\code{LenY} gives the visible depth of the line.
+
+\subsection{Moving-average filter}
+Samples are stored in a circular buffer and averaged, removing camera tremor at
+the cost of approximately 20\,ms of additional latency at a 100\,Hz loop rate.
+The window is deliberately small.
+
+\subsection{Steering command}
+\begin{lstlisting}[language=C,caption={Cubic law with saturation.}]
+float normX = (float)MeanErrorX / SENSIBILITE_X;
+
+if (abs(MeanErrorX) < 80) {
+    Serv = normX * normX * normX;          /* cubic law */
+} else {
+    Serv = (MeanErrorX > 0) ? 1.0f : -1.0f; /* saturation */
+}
+\end{lstlisting}
+
+\subsection{Motor management}
+\begin{lstlisting}[language=C,caption={Adaptive speed and differential.}]
+if (mSwitch_ReadSwitch(kSw1) && mSwitch_ReadSwitch(kSw2)) {
+
+    float visionFactor = (float)MeanLengthY / 40.0f;
+    if (visionFactor > 1.0f) visionFactor = 1.0f;
+    if (visionFactor < 0.5f) visionFactor = 0.5f;
+
+    MotorSpeed = VITESSE_BASE * visionFactor;
+
+    float mLeft  = MotorSpeed + (Serv * COEFF_DIFF);
+    float mRight = MotorSpeed - (Serv * COEFF_DIFF);
+
+    mTimer_SetMotorDuty(mLeft, mRight);
+}
+\end{lstlisting}
+
+\section{Limitations of the Cubic Law}
+The cubic controller drives the vehicle, but three deficiencies emerged in
+testing and motivated the move to a PID controller:
+
+\begin{enumerate}
+  \item \textbf{No memory.} A sustained error in a long constant-radius bend
+        produces a steady output, but the vehicle requires accumulated steering
+        to hold a curve. The result is understeer through long corners.
+  \item \textbf{No damping.} Nothing in the expression responds to the rate of
+        change of error, so the approach to centre cannot be slowed. The
+        vehicle overshoots and hunts.
+  \item \textbf{A single tuning parameter.} Only the divisor is adjustable, so
+        corner responsiveness and straight-line calm cannot be tuned
+        independently.
+\end{enumerate}
+
+\section{Conclusion}
+The remaining pin multiplexing conflicts on the MK64F12 have been resolved and a
+first predictive algorithm implemented, drawing on genuine automotive techniques
+--- differential drive and corner anticipation. The code compiles without
+critical warnings. The structural limitations of the cubic steering law identify
+the next step: a proper closed-loop controller, treated in Report 06.
+
+\end{document}

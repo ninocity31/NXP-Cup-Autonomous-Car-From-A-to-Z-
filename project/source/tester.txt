@@ -1,0 +1,341 @@
+/*
+ * Copyright 2026 NXP Cup Racing Team
+ * "Performance Edition" -
+ */
+
+extern "C" {
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
+#include "board.h"
+#include "peripherals.h"
+#include "pin_mux.h"
+#include "clock_config.h"
+#include "MK64F12.h"
+#include "fsl_debug_console.h"
+#include "Modules/mTimer.h"
+#include "Modules/mCpu.h"
+#include "Modules/mSwitch.h"
+#include "Modules/mSpi.h"
+#include "Modules/mDelay.h"
+}
+
+#include "Pixy/Pixy2SPI_SS.h"
+
+// =================================================================================
+//  CONSTANTES & REGLAGES (Source: Report 10)
+// =================================================================================
+
+// 1. FILTRE ET VISION
+#define MIN_LINE_LENGTH     12.0f   // Rejet du bruit
+#define LOST_TIMEOUT        10      // 100ms timeout
+#define SCREEN_W            78.0f
+#define CENTER_X            39.0f   // $
+#define TRACK_WIDTH_STD     44.0f
+
+// 2. VITESSES & RAMPES [Report 10: 6.2]
+#define MAX_SPEED           0.65f   // Augmenté pour la "Performance Edition"
+#define CORNER_SPEED        0.35f
+#define SINGLE_LINE_SPEED   0.40f
+#define ACCEL_RATE          0.1f   // Traction Control (Montée douce)
+#define BRAKE_RATE          0.40f   // Freinage agressif
+
+// 3. LOGIQUE VIRAGE & APEX
+#define APEX_OFFSET         0.00f
+#define DIFF_STRENGTH       0.17f
+
+// 4. PID TUNING
+#define KP_STEER            0.040f
+#define KD_STEER            0.050f  // KD > KP pour l'anticipation
+#define KI_STEER            0.002f  // Très faible + Decay
+
+// 5. SERVO SAVER
+#define DEAD_BAND           2.00f
+#define SERVO_MAX_LIMIT     1.00f   // Débridé après validation mécanique
+#define SERVO_OFFSET        -0.1f
+
+// =================================================================================
+//  STRUCTURES
+// =================================================================================
+
+typedef struct { float x, y; } Point_t;
+typedef struct { Point_t head, tail; float length, angle; bool valid; } LineData_t;
+typedef struct { float curvature; } CarState_t;
+
+// Calcul d'angle standard
+float getAngle(Point_t head, Point_t tail) {
+    float dy = tail.y - head.y; // Attention: Y pixy inversé (0 en haut, 51 en bas)
+    float dx = head.x - tail.x;
+    // Si la ligne est parfaitement horizontale (dy=0), éviter division par zéro
+    if (fabs(dy) < 0.1f) return 0.0f; 
+    return dx / dy;
+}
+
+// =================================================================================
+//  ANALYSE D'IMAGE (FUSION REPORT 9 & 10)
+// =================================================================================
+void AnalyzeTrack(Pixy2SPI_SS &pixy, LineData_t *left, LineData_t *right) {
+
+    // [Report 9] Utilisation de getAllFeatures pour tout récupérer
+    pixy.line.getAllFeatures(LINE_VECTOR, 1);
+    int nb = pixy.line.numVectors;
+
+    // Reset
+    left->valid = false; left->length = 0; 
+    right->valid = false; right->length = 0;
+
+    // Variables pour stocker le "Meilleur" candidat (celui qui est le plus bas/proche)
+    // On cherche le Y le plus grand (car 51 = bas de l'image)
+    float bestLeftY = -1.0f;
+    float bestRightY = -1.0f;
+
+    if (nb > 0) {
+        for (int i = 0; i < nb; i++) {
+            
+            // Récupération brute
+            float x0 = pixy.line.vectors[i].m_x0;
+            float y0 = pixy.line.vectors[i].m_y0;
+            float x1 = pixy.line.vectors[i].m_x1;
+            float y1 = pixy.line.vectors[i].m_y1;
+
+            // [Report 8] Filtre de bruit immédiat
+            float len = sqrtf(powf(x1 - x0, 2) + powf(y1 - y0, 2));
+            if (len < MIN_LINE_LENGTH) continue;
+
+            // [Report 10: 4.2.1] VECTOR SORTING (Head vs Tail)
+            // On s'assure que 'tail' (Queue) est le point le plus bas (Y le plus grand)
+            Point_t p_tail, p_head;
+            
+            if (y0 > y1) { 
+                // y0 est plus grand, donc plus bas sur l'écran -> C'est la Queue (Proche)
+                p_tail = {x0, y0}; 
+                p_head = {x1, y1};
+            } else {
+                // y1 est plus grand -> C'est la Queue
+                p_tail = {x1, y1}; 
+                p_head = {x0, y0};
+            }
+
+            // Classification Gauche / Droite basée sur la QUEUE (point le plus fiable)
+            if (p_tail.x < CENTER_X) {
+                // Candidat Gauche : Est-il plus proche que le précédent ?
+                if (p_tail.y > bestLeftY) {
+                    left->tail = p_tail; 
+                    left->head = p_head;
+                    left->length = len;
+                    left->angle = getAngle(left->head, left->tail);
+                    left->valid = true; 
+                    bestLeftY = p_tail.y;
+                }
+            } else {
+                // Candidat Droite
+                if (p_tail.y > bestRightY) {
+                    right->tail = p_tail; 
+                    right->head = p_head;
+                    right->length = len;
+                    right->angle = getAngle(right->head, right->tail);
+                    right->valid = true; 
+                    bestRightY = p_tail.y;
+                }
+            }
+        }
+    }
+}
+
+// =================================================================================
+//  MAIN LOOP
+// =================================================================================
+
+int main(void)
+{
+    // Hardware Init
+    mCpu_Setup(); mSwitch_Setup(); mSwitch_Open(); mSpi_Setup(); mSpi_Open();
+    mDelay_Setup(); mDelay_Open(); mTimer_Setup(); mTimer_Open();
+
+    Pixy2SPI_SS pixy;
+    pixy.init();
+    pixy.setLED(0, 0, 0);
+
+    LineData_t LineL, LineR;
+    CarState_t Car;
+
+    // Variables PID & Control
+    float error = 0, prevError = 0, integral = 0;
+    float lastKnownCurvature = 0.0f;
+    float lastValidCenterPos = CENTER_X;
+    float filteredSteering = 0.0f;
+    
+    // Variables Gestion Vitesse (Inertie) [Report 10]
+    float currentSpeed = 0.0f; 
+
+    bool singleLineMode = false;
+    int lostCounter = 0;
+
+    printf("NXP Cup System Ready. Reports 9 & 10 Integrated.\n");
+
+    for (;;)
+    {
+        // 1. PERCEPTION AVANCEE
+        AnalyzeTrack(pixy, &LineL, &LineR);
+
+        // --- SECURITE : WATCHDOG ---
+        if (!LineL.valid && !LineR.valid) {
+            lostCounter++;
+        } else {
+            lostCounter = 0;
+        }
+        bool emergencyStop = (lostCounter > LOST_TIMEOUT);
+
+        // 2. ESTIMATEUR D'ETAT (Courbure) [Report 2 & 10]
+        float curvatureRaw = 0.0f;
+
+        if (!emergencyStop) {
+            if (LineL.valid && LineR.valid) {
+                singleLineMode = false;
+                // Formule Asymétrie du Rapport 2
+                float lengthAsymmetry = (LineL.length - LineR.length) / (LineR.length + LineL.length + 1.0f);
+                float angleMean = (LineL.angle + LineR.angle) / 2.0f;
+                curvatureRaw = (angleMean * 0.6f) + (lengthAsymmetry * 1.6f);
+            }
+            else if (LineL.valid) {
+                singleLineMode = true;
+                curvatureRaw = LineL.angle + 0.25f; // Bias pour mode 1 ligne
+            }
+            else if (LineR.valid) {
+                singleLineMode = true;
+                curvatureRaw = LineR.angle - 0.25f;
+            }
+            else {
+                curvatureRaw = lastKnownCurvature;
+            }
+            // Filtre passe-bas pour la stabilité de la vitesse
+            lastKnownCurvature = (lastKnownCurvature * 0.6f) + (curvatureRaw * 0.4f);
+        }
+        Car.curvature = lastKnownCurvature;
+
+        // 3. CALCUL DU CENTRE (GHOST POINT)
+        float centerPos = CENTER_X;
+
+        if (LineL.valid && LineR.valid) {
+            // [Report 2: 2.1.1] "Utiliser exclusivement la Queue (Tail)"
+            centerPos = (LineL.tail.x + LineR.tail.x) / 2.0f;
+            lastValidCenterPos = centerPos;
+        }
+        else if (LineL.valid) {
+            centerPos = LineL.tail.x + (TRACK_WIDTH_STD / 2.0f) + 5.0f;
+            lastValidCenterPos = centerPos;
+        }
+        else if (LineR.valid) {
+            centerPos = LineR.tail.x - (TRACK_WIDTH_STD / 2.0f) - 5.0f;
+            lastValidCenterPos = centerPos;
+        }
+        else {
+            centerPos = lastValidCenterPos;
+        }
+
+        // 4. APEX LOGIC (Corde) [Report 10: 4.1]
+        float targetOffset = 0.0f;
+        // Si forte courbure Droite (>0), on veut braquer plus -> Erreur plus positive -> Offset Négatif
+        if (Car.curvature > 0.35f) targetOffset = -APEX_OFFSET; 
+        // Si forte courbure Gauche (<0), on veut braquer moins (négatif) -> Erreur plus négative -> Offset Positif
+        else if (Car.curvature < -0.35f) targetOffset = APEX_OFFSET;
+
+        error = (centerPos - CENTER_X) - targetOffset;
+
+        // Deadband (Zone Morte) [Report 8: 5.1]
+        if (fabs(error) < DEAD_BAND) {
+            error = 0.0f;
+            integral *= 0.8f; // Decay agressif en ligne droite
+        }
+
+        // 5. PID AVANCE (Avec DECAY) [Report 10: 5.2]
+        float P = error * KP_STEER;
+        float D = (error - prevError) * KD_STEER; // KD augmenté
+
+        integral = integral * 0.90f; // [Report 5: 4.1] Integral Decay
+        integral += error * KI_STEER;
+
+        // Saturation Integrale
+        if (integral > 0.20f) integral = 0.20f;
+        if (integral < -0.20f) integral = -0.20f;
+
+        float rawSteering = P + D + integral;
+        prevError = error;
+
+        // Filtre de Sortie (Smoothing) [Report 8: 4.3]
+        filteredSteering = (filteredSteering * 0.4f) + (rawSteering * 0.6f);
+
+        // Saturation Servo (Hardware Protection)
+        if (filteredSteering > SERVO_MAX_LIMIT) filteredSteering = SERVO_MAX_LIMIT;
+        if (filteredSteering < -SERVO_MAX_LIMIT) filteredSteering = -SERVO_MAX_LIMIT;
+
+        // 6. GESTION INTELLIGENTE DE LA VITESSE [Report 10: 6.1 & 6.2]
+        float speedTarget = 0.0f;
+
+        if (emergencyStop) {
+            speedTarget = 0.0f;
+            error = 0.0f; 
+        }
+        else if (singleLineMode) {
+            speedTarget = SINGLE_LINE_SPEED;
+        }
+        else {
+            // Freinage prédictif selon la courbure
+            float curveSeverity = fabsf(Car.curvature);
+            speedTarget = MAX_SPEED - (curveSeverity * (MAX_SPEED - CORNER_SPEED) * 1.5f);
+            if(speedTarget < CORNER_SPEED) speedTarget = CORNER_SPEED;
+        }
+
+        // RAMPES D'INERTIE (Traction Control)
+        if (speedTarget > currentSpeed) {
+            currentSpeed += ACCEL_RATE; // Accélération douce
+            if (currentSpeed > speedTarget) currentSpeed = speedTarget;
+        } else {
+            currentSpeed -= BRAKE_RATE; // Freinage fort
+            if (currentSpeed < speedTarget) currentSpeed = speedTarget;
+        }
+
+        // 7. MOTEURS ET DIFFERENTIEL
+        if (mSwitch_ReadSwitch(kSw1) && mSwitch_ReadSwitch(kSw2))
+        {
+            // Différentiel électronique
+            float mLeft  = currentSpeed + (filteredSteering * DIFF_STRENGTH);
+            float mRight = currentSpeed - (filteredSteering * DIFF_STRENGTH);
+
+            if (emergencyStop) { mLeft = 0; mRight = 0; }
+
+            // Clamping [0.0 - 1.0]
+            if (mLeft > 1.0f) mLeft = 1.0f;
+            if (mLeft < 0.0f) mLeft = 0.0f;
+
+            if (mRight > 1.0f) mRight = 1.0f;
+            if (mRight < 0.0f) mRight = 0.0f;
+
+            mTimer_SetMotorDuty(mLeft, mRight);
+        }
+        else
+        {
+            mTimer_SetMotorDuty(0, 0);
+            integral = 0; 
+            filteredSteering = 0; 
+            currentSpeed = 0; // Reset vitesse
+            lostCounter = 0;
+        }
+
+        // 8. SERVO
+        if (mSwitch_ReadSwitch(kSw3))
+            mTimer_SetServoDuty(1, -filteredSteering + SERVO_OFFSET);
+        else
+            mTimer_SetServoDuty(1, SERVO_OFFSET);
+
+        // LED Status
+        if (emergencyStop) pixy.setLED(255, 0, 0);      
+        else if (singleLineMode) pixy.setLED(0, 0, 255); 
+        else pixy.setLED(0, 255, 0);                     
+
+        // [Report 8: 6.2] Rate Limiting (100Hz)
+        mDelay_DelayMs(10);
+    }
+    return 0;
+}

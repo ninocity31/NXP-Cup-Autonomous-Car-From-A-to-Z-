@@ -1,0 +1,245 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{System Engineering: Perception and Control}
+\reportsubtitle{Noise rejection, state estimation, control architecture and degraded modes}
+\reportnumber{07}
+\reportdate{27 January 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Objectives}
+This report presents the software and mathematical architecture of the
+autonomous vehicle as a complete system. Where earlier reports documented
+individual corrections, this one describes how the parts fit together:
+
+\begin{itemize}
+  \item predictive perception based on vector asymmetry;
+  \item a non-linear PID controller with dynamic integral management;
+  \item optimal trajectory management through apex targeting;
+  \item hardware safety layers and emergency stop logic.
+\end{itemize}
+
+\section{Perception}
+
+\subsection{Coordinate frame}
+The Pixy2 carries a high-definition sensor ($1296 \times 976$), but the vector
+line-tracking algorithm applies a substantial downscale to conserve SPI
+bandwidth. The frame established by measurement is:
+
+\begin{equation}
+X_{pixy} \in [0, 78], \qquad Y_{pixy} \in [0, 51]
+\end{equation}
+
+\noindent giving a theoretical optical centre of $78/2 = 39.0$, adjusted
+experimentally to 37.0. Any attempt to use the raw sensor resolution produces a
+static error of order $\epsilon \approx -300$, saturating the actuators
+immediately.
+
+\subsection{Optical noise rejection}
+Racing conditions introduce reflections, shadows and track seams, all of which
+the camera reports as short spurious vectors. A spatial filter based on the
+Euclidean norm rejects them.
+
+For a vector $V$ with endpoints $P_0(x_0,y_0)$ and $P_1(x_1,y_1)$:
+
+\begin{equation}
+L = \sqrt{(x_1-x_0)^2 + (y_1-y_0)^2}
+\end{equation}
+
+\noindent and the validity test is:
+
+\begin{equation}
+f_{valid}(V) =
+\begin{cases}
+\text{true}  & \text{if } L \geq \code{MIN\_LINE\_LENGTH} \\
+\text{false} & \text{otherwise}
+\end{cases}
+\end{equation}
+
+\noindent The threshold was initially 15.0 pixels and later reduced to 12.0,
+after genuine track edges clipped by the frame boundary were found to be
+rejected alongside the noise.
+
+\begin{keypoint}[Filter placement]
+The rejection is applied inside the perception function, before any control
+computation. Invalid data should never reach the controller; every downstream
+stage that has to compensate for bad input is a stage doing unnecessary work.
+\end{keypoint}
+
+\section{Racing Strategy}
+
+\subsection{Curvature estimation}
+Perspective supplies information about the road before the vehicle is displaced
+from the centre line. In a bend the apparent lengths of the two edges diverge.
+
+Asymmetry $A$ is defined as:
+
+\begin{equation}
+A = \frac{L_{left} - L_{right}}{L_{left} + L_{right} + 1}
+\end{equation}
+
+\begin{itemize}
+  \item $A < 0$: the right edge is longer $\rightarrow$ left-hand corner.
+  \item $A > 0$: the left edge is longer $\rightarrow$ right-hand corner.
+\end{itemize}
+
+\noindent The final curvature $\kappa$ fuses this with the mean vector angle
+relative to vertical:
+
+\begin{equation}
+\kappa_{raw} = (0.6 \cdot \theta_{mean}) + (1.6 \cdot A)
+\end{equation}
+
+\noindent The weights were determined experimentally. Asymmetry carries more
+than twice the influence because it proved the earlier and more reliable
+indicator; the angle term steadies the estimate when asymmetry is ambiguous.
+
+\subsection{Trajectory reconstruction in single-line mode}
+In a tight bend one edge routinely leaves the field of view. To prevent loss of
+control the system computes a virtual centre $C_v$ from the known track width
+$W_{std}$:
+
+\begin{equation}
+C_v =
+\begin{cases}
+\dfrac{x_{tail,L} + x_{tail,R}}{2} & \text{both edges visible} \\[2ex]
+x_{tail,L} + \dfrac{W_{std}}{2} + \delta_{safe} & \text{left edge only} \\[2ex]
+x_{tail,R} - \dfrac{W_{std}}{2} - \delta_{safe} & \text{right edge only}
+\end{cases}
+\end{equation}
+
+\noindent The term $\delta_{safe}$, five pixels, biases the vehicle away from
+the single visible edge. Operating on reduced information, the correct bias is
+toward the middle of the road.
+
+\subsection{Predictive braking}
+Speed is servo-controlled to the estimated curvature by feed-forward action:
+
+\begin{equation}
+V_{target} = V_{max} - \left(|\kappa| \times (V_{max} - V_{corner}) \times K_{aggression}\right)
+\end{equation}
+
+\noindent Because $\kappa$ rises on the approach straight, braking precedes
+turn-in, reproducing the behaviour of a human driver.
+
+\section{Control Architecture}
+
+\subsection{Block structure}
+The steering chain comprises three blocks in series:
+
+\begin{enumerate}
+  \item \textbf{Apex logic} --- a non-linear threshold block injecting an
+        artificial offset into the setpoint.
+  \item \textbf{PID with decay} --- the stabilising core.
+  \item \textbf{Output filter $H(z)$} --- a first-order low-pass protecting the
+        servo.
+\end{enumerate}
+
+\noindent In signal-flow terms:
+
+\begin{center}
+\code{C\_virtual} $\rightarrow \Sigma \rightarrow \epsilon \rightarrow$
+\code{PID Decay} $\rightarrow u_{raw} \rightarrow H(z) \rightarrow u_{smooth}
+\rightarrow$ \code{Vehicle} $\rightarrow \text{Pos}_{XY}$ (feedback)
+\end{center}
+
+\subsection{The decaying PID}
+Unlike a classical PID, the integral path carries an internal feedback loop with
+a gain below unity. This mechanism empties the integrator and prevents the
+oscillation described in Report 06.
+
+\begin{equation}
+I_k = \left(I_{k-1} \times \underbrace{0.90}_{\lambda}\right) + \left(\epsilon_k \times K_i\right)
+\end{equation}
+
+\noindent A standard integrator, $I_k = I_{k-1} + \epsilon$, suffers windup on
+this class of track: the integral accumulates through the corner and the vehicle
+oscillates on exit. The factor $\lambda = 0.90$ drives the integral naturally
+toward zero once the error disappears, removing the effect while retaining the
+term's usefulness within the corner itself.
+
+\subsection{Output filter}
+The smoothing block is a first-order low-pass preventing abrupt command
+transitions:
+
+\begin{equation}
+y_k = 0.6 \cdot x_k + 0.4 \cdot y_{k-1}
+\end{equation}
+
+\subsection{Apex logic}
+A non-linear decision block operating on a threshold, injecting an artificial
+offset to displace the perceived centre:
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Condition} & \textbf{Offset} \\
+\midrule
+$\kappa > 0.35$ (right-hand corner) & $+12$ \\
+$|\kappa| \leq 0.35$ (straight)      & $0$ \\
+$\kappa < -0.35$ (left-hand corner)  & $-12$ \\
+\bottomrule
+\end{tabular}
+\caption{Apex logic decision table.}
+\end{table}
+
+\section{Safety and Hardware Protection}
+Following the failure of a steering servo caused by high-frequency vibration, a
+protection layer was added.
+
+\subsection{Deadband}
+To avoid exercising the servo for digital noise:
+
+\begin{equation}
+|\epsilon| < 2.0 \implies \epsilon = 0 \text{ and } I_k = I_k \times 0.8
+\end{equation}
+
+\noindent Note that the integral is bled as well as the error zeroed. Zeroing
+the input alone would leave a stale integral steering the vehicle.
+
+\subsection{Rate limiting and smoothing}
+Standard analog servos do not tolerate refresh rates above approximately
+100\,Hz.
+
+\begin{enumerate}
+  \item \textbf{Loop limiter:} an unconditional \code{mDelay\_DelayMs(10)} fixes
+        the loop at $\approx 100$\,Hz.
+  \item \textbf{Low-pass filter:}
+        \begin{equation}
+        u_{filt}(k) = \alpha \cdot u_{filt}(k-1) + (1-\alpha) \cdot u_{raw}(k),
+        \qquad \alpha = 0.4
+        \end{equation}
+        preventing the violent angular movements that destroy plastic gear
+        trains.
+\end{enumerate}
+
+\subsection{Emergency stop}
+A counter increments on every cycle without a valid detection:
+
+\begin{equation}
+\text{counter} > \code{TIMEOUT}\,(100\,\text{ms}) \implies V_{motor} = 0
+\end{equation}
+
+\noindent This prevents the vehicle from accelerating indefinitely after leaving
+the track. A single lost frame is normal --- a shadow, a seam, a bump --- so
+stopping on one would make the vehicle undrivable; ten consecutive failures
+indicates the track is genuinely gone.
+
+\section{Conclusion}
+The architecture presented here transforms a simple hardware platform into a
+capable autonomous racing robot. The elements responsible are:
+
+\begin{enumerate}
+  \item abandoning simple line following in favour of geometric scene analysis;
+  \item dynamic speed adaptation by feed-forward curvature estimation;
+  \item PID stabilisation by integral decay, handling corner-to-straight
+        transitions;
+  \item robustness from noise filtering and explicit handling of degraded cases.
+\end{enumerate}
+
+\noindent The result balances cornering performance against mechanical
+reliability.
+
+\end{document}

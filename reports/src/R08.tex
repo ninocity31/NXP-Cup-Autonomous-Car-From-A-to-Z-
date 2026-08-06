@@ -1,0 +1,175 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{Lookahead Strategy and Apex Optimisation}
+\reportsubtitle{Head/tail duality, the mechanics of PID cornering, and sign conventions}
+\reportnumber{08}
+\reportdate{27 January 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Introduction}
+This report addresses three questions that arose repeatedly during development
+and whose answers are not obvious: which part of a detected vector should be
+used for which purpose, how a controller designed to drive error to zero can
+make a vehicle turn at all, and what sign an apex offset must carry.
+
+\section{Perception: The Lookahead Strategy}
+Stability at speed depends on separating the two pieces of information the
+camera provides.
+
+\subsection{Head and tail duality}
+Every detected vector has two extremities:
+
+\begin{itemize}
+  \item \textbf{The tail} ($P_{tail}$) --- the lowest point in the image,
+        closest to the bumper.
+  \item \textbf{The head} ($P_{head}$) --- the highest point, toward the
+        horizon.
+\end{itemize}
+
+\noindent The strategy adopted mirrors human driving practice: \emph{look far,
+steer near}.
+
+\subsubsection{Position tracking uses the tail}
+Lateral error for the PID is computed exclusively from tail coordinates:
+
+\begin{equation}
+Pos_{centre} = \frac{x_{tail,L} + x_{tail,R}}{2}
+\end{equation}
+
+\begin{keypoint}[Justification]
+System latency between image capture and tyre response is of the order of
+100--200\,ms. Using a distant point as the position reference causes premature
+corner entry --- an early apex --- because the vehicle steers toward where the
+road \emph{will} be rather than where it is. The nearest point is the only
+honest answer to the question of present position.
+\end{keypoint}
+
+\subsubsection{Prediction uses the head}
+Speed management and corner detection use the global geometry --- the mean angle
+and the length asymmetry --- both dominated by the position of the heads. This
+permits braking before the vehicle physically enters the bend.
+
+\section{PID Mechanics in a Corner}
+
+\subsection{The question}
+A fundamental question arises when learning this material: \emph{how can a PID
+designed to hold zero error make the vehicle turn?}
+
+\subsection{Error generation}
+The controller has no concept of a corner. It responds to a disturbance.
+
+\begin{enumerate}
+  \item The vehicle proceeds straight with $\epsilon = 0$.
+  \item A left-hand corner begins. The vehicle continues straight and therefore
+        drifts toward the outside of the track.
+  \item In the camera image the lane centre shifts to the right, so
+        $\epsilon = Pos_{actual} - Centre$ becomes positive.
+  \item The controller reduces the error by steering left.
+\end{enumerate}
+
+\noindent The vehicle turns. Followed continuously around a curved track, the
+correction becomes continuous, which from outside is indistinguishable from
+deliberately driving a bend.
+
+\subsection{Role of each term}
+\begin{itemize}
+  \item \textbf{Proportional --- the reflex.} Initiates the turn. The tighter
+        the corner, the larger the error, the harder the steering.
+  \item \textbf{Integral --- the muscle.} In a long constant-radius bend the
+        proportional term alone settles at a small standing error. The integral
+        accumulates to hold the wheels turned without requiring the error to
+        grow further.
+  \item \textbf{Derivative --- the damper.} Prevents excessive steering on
+        entry and excessive counter-steering on exit, by responding to the rate
+        of change of error rather than its magnitude.
+\end{itemize}
+
+\subsection{Architecture of the decaying PID}
+To prevent the integral remaining charged on corner exit --- the waddling effect
+--- a non-standard structure is used, in which a feedback gain of 0.90
+continually empties the integrator:
+
+\begin{equation}
+I_k = (I_{k-1} \times 0.90) + (\epsilon_k \times K_i)
+\end{equation}
+
+\section{Apex Optimisation}
+To imitate a racing line the vehicle should not remain at the geometric centre
+of the lane but should target the inside of the corner.
+
+\subsection{Sign convention}
+The error is defined as:
+
+\begin{equation}
+\epsilon = (Pos - Centre) - Offset
+\end{equation}
+
+\noindent Because the offset is \emph{subtracted}, its sign is the opposite of
+the intended direction of travel. This convention is a frequent source of error
+and is worth stating explicitly.
+
+\subsubsection{Right-hand corner ($\kappa > 0$)}
+\begin{itemize}
+  \item The vehicle must steer right, which requires a \emph{positive} error.
+  \item To increase the error positively, a \emph{negative} number must be
+        subtracted.
+  \item \textbf{Action:} $Offset = -12.0$.
+  \item \textbf{Result:} $\epsilon = Pos - Centre - (-12) = \epsilon_{natural} + 12$.
+\end{itemize}
+
+\subsubsection{Left-hand corner ($\kappa < 0$)}
+\begin{itemize}
+  \item The vehicle must steer left, which requires a \emph{negative} error.
+  \item To make the error more negative, a \emph{positive} number must be
+        subtracted.
+  \item \textbf{Action:} $Offset = +12.0$.
+  \item \textbf{Result:} $\epsilon = Pos - Centre - (+12) = \epsilon_{natural} - 12$.
+\end{itemize}
+
+\begin{lstlisting}[language=C,caption={Apex logic with correct signs.}]
+if (Car.curvature > 0.35f)
+    targetOffset = -APEX_OFFSET;      /* right-hand corner */
+else if (Car.curvature < -0.35f)
+    targetOffset =  APEX_OFFSET;      /* left-hand corner  */
+\end{lstlisting}
+
+\begin{problembox}[Diagnostic]
+If the vehicle hugs the \emph{outside} of every corner rather than the inside,
+the sign convention has been inverted. This is the entire fault; no other
+parameter needs adjustment.
+\end{problembox}
+
+\section{Safety and Robustness}
+
+\subsection{Servo protection}
+Three measures protect the steering servo against high-frequency vibration and
+thermal overload:
+
+\begin{enumerate}
+  \item \textbf{Low-pass filter:} $u_k = 0.6\,u_{raw} + 0.4\,u_{k-1}$, smoothing
+        abrupt movements.
+  \item \textbf{Deadband:} for $|\epsilon| < 2.0$ no correction is applied.
+  \item \textbf{Rate limiting:} the loop is held at approximately 100\,Hz by an
+        explicit 10\,ms delay.
+\end{enumerate}
+
+\subsection{Single-line handling and emergency stop}
+When one edge is lost, a virtual centre is reconstructed:
+
+\begin{equation}
+C_{virtual} = Pos_{visible} \pm \left(\frac{W_{track}}{2} + \delta_{safety}\right)
+\end{equation}
+
+\noindent If no valid line is detected for 100\,ms, an emergency stop is
+triggered ($V = 0$) to prevent an uncontrolled departure from the track.
+
+\section{Conclusion}
+The final architecture combines predictive perception through the lookahead
+strategy, robust control through the decaying PID, and racing logic through apex
+targeting. Testing shows the system approaches corners at an appropriate speed
+while maintaining mechanical stability, owing to the protective filters.
+
+\end{document}

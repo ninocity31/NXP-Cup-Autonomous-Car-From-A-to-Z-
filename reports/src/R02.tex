@@ -1,0 +1,156 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{Propulsion Control via FlexTimer}
+\reportsubtitle{MC33887 H-bridge interfacing and 20\,kHz PWM generation}
+\reportnumber{02}
+\reportdate{21 January 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Objective}
+This report validates the electrical interface between the Kinetis K64F and the
+MC33887 H-bridge driver, and documents the FlexTimer configuration that
+produces the motor drive signal. The result is verified by oscilloscope
+measurement.
+
+\section{Hardware Interface}
+
+\subsection{Pin verification}
+Analysis of the schematic confirms the following assignments for Motor A. These
+are the connections on which the GPIO and FTM initialisation depend.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Signal} & \textbf{MCU pin} & \textbf{Peripheral} & \textbf{Function} \\
+\midrule
+PWM\_MA\_IN1 & \pin{PTC1}  & FTM0\_CH0 & Forward drive command \\
+PWM\_MA\_IN2 & \pin{PTC4}  & FTM0\_CH3 & Reverse drive command \\
+EN\_MOT      & \pin{PTA17} & GPIO      & H-bridge enable, active high \\
+D1\_MB       & \pin{PTA16} & GPIO      & Driver disable, active high \\
+\bottomrule
+\end{tabular}
+\caption{Motor A control interface.}
+\end{table}
+
+\subsection{MC33887 operating logic}
+The driver follows a specific truth table. Two conditions must hold before any
+motion is possible:
+
+\begin{enumerate}
+  \item \textbf{EN (Enable)} must be driven \textbf{high} (3.3\,V) to bring the
+        driver out of sleep mode.
+  \item \textbf{D1 (Disable)} must be driven \textbf{low} (0\,V) to keep the
+        outputs active rather than tri-stated.
+\end{enumerate}
+
+\begin{problembox}[Tri-state is not a neutral state]
+With D1 high the outputs enter high impedance. The motor coasts, the current
+sense reads nothing, and the symptom is electrically indistinguishable from a
+broken connection. This consumed an afternoon of diagnosis before the truth
+table was consulted.
+\end{problembox}
+
+\noindent With both conditions satisfied, direction and magnitude both derive
+from the difference between IN1 and IN2:
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{IN1} & \textbf{IN2} & \textbf{Result} \\
+\midrule
+60\,\% & 0\,\%   & Forward at 60\,\% \\
+0\,\%  & 60\,\%  & Reverse at 60\,\% \\
+0\,\%  & 0\,\%   & Coast \\
+100\,\% & 100\,\% & Brake \\
+\bottomrule
+\end{tabular}
+\caption{MC33887 input pair behaviour.}
+\end{table}
+
+\section{FlexTimer Configuration}
+
+\subsection{Principle}
+An FTM module is a counter that increments from zero to a modulo value
+\code{MOD} and wraps. Each channel compares the counter against its own
+threshold \code{CnV} and drives its output pin accordingly. \code{MOD} fixes the
+frequency; \code{CnV} fixes the duty cycle.
+
+\subsection{Modulo calculation}
+FTM0 is configured for edge-aligned PWM at 20\,kHz:
+
+\begin{equation}
+MOD = \frac{f_{\mathrm{BusClock}}}{f_{\mathrm{PWM}}} - 1
+\end{equation}
+
+\noindent With a 60\,MHz peripheral bus clock and a 20\,kHz target:
+
+\begin{equation}
+MOD = \frac{60\,000\,000}{20\,000} - 1 = 2999
+\end{equation}
+
+\subsection{Choice of 20 kHz}
+Two independent reasons:
+
+\begin{itemize}
+  \item \textbf{Above the audible range.} At 1\,kHz the motor emits a loud
+        whine that makes extended bench testing unpleasant.
+  \item \textbf{Current smoothing.} The motor inductance filters the switching
+        waveform. A higher carrier frequency reduces current ripple and
+        produces steadier torque.
+\end{itemize}
+
+\begin{keypoint}[Clock domain]
+The FlexTimers are clocked from the peripheral bus, not the core. The core
+clock runs at 100--120\,MHz while the bus runs at 50--60\,MHz. Substituting the
+core frequency into the modulo equation doubles every generated period. The
+value should be obtained at runtime with
+\code{CLOCK\_GetFreq(kCLOCK\_BusClk)} rather than hard-coded.
+\end{keypoint}
+
+\subsection{Implementation}
+
+\begin{lstlisting}[language=C,caption={FTM0 initialisation for 20\,kHz edge-aligned PWM.}]
+ftm_config_t ftmInfo;
+FTM_GetDefaultConfig(&ftmInfo);
+ftmInfo.prescale = kFTM_Prescale_Divide_1;
+FTM_Init(FTM0, &ftmInfo);
+
+ftm_chnl_pwm_signal_param_t ftmParam;
+ftmParam.chnlNumber       = kFTM_Chnl_0;   /* PTC1 */
+ftmParam.level            = kFTM_HighTrue;
+ftmParam.dutyCyclePercent = 0;             /* always start stopped */
+
+FTM_SetupPwm(FTM0, &ftmParam, 1U, kFTM_EdgeAlignedPwm,
+             20000U, CLOCK_GetFreq(kCLOCK_BusClk));
+FTM_StartTimer(FTM0, kFTM_SystemClock);
+\end{lstlisting}
+
+\noindent The channel is initialised at zero duty cycle. A motor channel
+initialised to any other value causes the vehicle to move the instant the reset
+button is released.
+
+\section{Verification Results}
+Measurement was performed with a digital oscilloscope probing \pin{PTC1}.
+
+\begin{itemize}
+  \item \textbf{Test condition:} 50\,\% duty cycle commanded.
+  \item \textbf{Observation:} square wave at 20\,kHz with 25\,$\mu$s of high
+        time per 50\,$\mu$s period.
+  \item \textbf{Amplitude:} 3.3\,V peak to peak, as expected for the MCU
+        output stage.
+\end{itemize}
+
+\noindent The measurement matches the calculated modulo value and confirms both
+the clock domain assumption and the pin routing.
+
+\section{Conclusion}
+The hardware interface of the RDDRONE-CUPK64 has been verified and \pin{PTC1}
+and \pin{PTA17} identified as the primary command lines for Motor A. The FTM0
+implementation provides stable, high-resolution speed control appropriate to the
+requirements of the competition. Manual command of this stage, using the ADC to
+read a potentiometer, is covered in Report 03.
+
+\end{document}

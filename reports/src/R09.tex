@@ -1,0 +1,182 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{The Servo Saver}
+\reportsubtitle{Five layers of software protection for the steering actuator}
+\reportnumber{09}
+\reportdate{27 January 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Introduction and Problem Statement}
+The steering servos used in the NXP Cup are critical but fragile components.
+Failures divide into three physical mechanisms:
+
+\begin{enumerate}
+  \item \textbf{Jitter.} Rapid oscillation about the neutral point, caused by
+        digital noise, producing overheating of the internal electronics. The
+        motor reverses direction dozens of times per second while nothing
+        visibly moves.
+  \item \textbf{Mechanical shock.} Abrupt directional changes at speed which
+        fracture the gear train, typically plastic or brass.
+  \item \textbf{Stalling.} An angle demand exceeding the physical capability of
+        the steering linkage, producing a destructive current peak.
+\end{enumerate}
+
+\noindent This report details the five layers of software protection
+implemented to counter these phenomena.
+
+\section{Layer 1: Input Noise Rejection}
+
+\subsection{Principle}
+Before an error can be computed, the data must be known valid. Reflections on
+the track surface create phantom vectors of very small size, typically three to
+five pixels. A controller reacting to these delivers violent and pointless
+steering impulses.
+
+\subsection{Implementation}
+Any vector whose Euclidean norm falls below \code{MIN\_LINE\_LENGTH} is
+discarded.
+
+\begin{lstlisting}[language=C,caption={Length-based rejection.}]
+/* Euclidean norm of the vector */
+float len = sqrtf(powf(x1 - x0, 2) + powf(y1 - y0, 2));
+
+if (len < MIN_LINE_LENGTH) {
+    continue;      /* noise - ignore this vector entirely */
+}
+\end{lstlisting}
+
+\begin{keypoint}[Placement]
+This layer is not part of the servo code at all --- it sits in the perception
+function. Filtering at the earliest possible point means no downstream stage
+has to compensate for invalid data.
+\end{keypoint}
+
+\section{Layer 2: The Anti-Jitter Deadband}
+
+\subsection{Principle}
+On a straight, the computed error oscillates naturally about zero --- $+0.2$,
+$-0.3$, $+0.1$ --- because pixel coordinates are quantised. A standard PID
+attempts to correct each of these micro-errors, forcing the servo motor to
+reverse direction fifty times a second. The resulting heating is invisible and
+progressively fatal.
+
+The deadband defines a tolerance zone within which the error is forced to zero.
+
+\subsection{Implementation}
+\begin{lstlisting}[language=C,caption={Deadband with integral bleed.}]
+#define DEAD_BAND 2.0f
+
+if (fabs(error) < DEAD_BAND) {
+    error = 0.0f;
+    integral *= 0.8f;      /* bleed the integrator as well */
+}
+\end{lstlisting}
+
+\noindent \textbf{Effect:} the servo becomes completely silent and remains cold
+on a straight. The integral is decayed faster than usual inside the band, since
+being within it is strong evidence that the vehicle is genuinely straight.
+
+\section{Layer 3: The Smoothing Filter}
+
+\subsection{Principle}
+To avoid mechanical shock to the gear train --- gear stripping --- it is
+unacceptable to send a step command, for example an instantaneous transition
+from $0^{\circ}$ to $45^{\circ}$. A first-order infinite impulse response filter
+converts every step into a ramp.
+
+\subsection{Formulation}
+The filtered command $y[k]$ depends on the previous output and the new raw
+command:
+
+\begin{equation}
+y[k] = \alpha \cdot y[k-1] + (1 - \alpha) \cdot x[k]
+\end{equation}
+
+\noindent with $\alpha = 0.4$ (inertia) and $1 - \alpha = 0.6$
+(responsiveness).
+
+\subsection{Implementation}
+\begin{lstlisting}[language=C,caption={First-order low-pass on the PID output.}]
+filteredSteering = (filteredSteering * 0.4f) + (rawSteering * 0.6f);
+\end{lstlisting}
+
+\noindent \textbf{Effect:} servo movement becomes organic and fluid, reducing
+the torque peak at the onset of motion. A step from 0.0 to 1.0 is delivered as
+0.60, then 0.84, then 0.94 --- reaching target within a few cycles rather than
+one. Two properties recommend this filter: it requires a single stored variable,
+and it never overshoots.
+
+\section{Layer 4: Amplitude Limiting}
+
+\subsection{Principle}
+If the steering mechanism reaches its physical stop against the chassis at an
+angle of 0.50 and the controller demands 0.80, the motor will force against an
+impossible target. This is the stall current, which can reach several amperes
+and destroy the motor within seconds.
+
+A strict software saturation is imposed.
+
+\subsection{Implementation}
+\begin{lstlisting}[language=C,caption={Hard clamp applied after all other processing.}]
+#define SERVO_MAX_LIMIT 0.45f   /* set just below the mechanical stop */
+
+if (filteredSteering >  SERVO_MAX_LIMIT) filteredSteering =  SERVO_MAX_LIMIT;
+if (filteredSteering < -SERVO_MAX_LIMIT) filteredSteering = -SERVO_MAX_LIMIT;
+\end{lstlisting}
+
+\begin{problembox}[This value must be measured, never copied]
+The correct limit depends entirely on the steering geometry of the individual
+vehicle. Begin conservatively, command the limit in both directions with the
+vehicle on blocks, and confirm visually that the wheels clear the chassis. Raise
+in small increments only after each check. A servo held against a stop emits a
+characteristic strained hum; if that is audible, the vehicle is already in
+stall.
+\end{problembox}
+
+\section{Layer 5: Rate Limiting}
+
+\subsection{Principle}
+Code on an MK64F12 can execute at several kilohertz. A standard analog
+servomotor, driven from a 50\,Hz PWM signal, is not designed to receive setpoint
+changes at more than 100--200\,Hz. An excessive rate saturates the servo's own
+internal controller, which never settles and draws current continuously.
+
+\subsection{Implementation}
+\begin{lstlisting}[language=C,caption={Mandatory end-of-loop delay.}]
+mDelay_DelayMs(10);
+\end{lstlisting}
+
+\noindent The resulting cycle time is $T_{cycle} \approx T_{compute} + 10$\,ms.
+With negligible computation time:
+
+\begin{equation}
+f = \frac{1}{0.010} = 100 \text{ Hz}
+\end{equation}
+
+\noindent This is the optimum frequency for responsiveness without overheating.
+
+\begin{keypoint}[Do not remove this line]
+This delay appears to be the most deletable statement in the file. Anyone
+optimising for responsiveness will be tempted to remove it, the vehicle will
+feel marginally sharper for one session, and the servo will fail. It should be
+commented in place so that its purpose is not lost.
+\end{keypoint}
+
+\section{Conclusion}
+The addition of these five layers transforms the behaviour of the system:
+
+\begin{itemize}
+  \item \textbf{Before:} abrupt reactions, a permanent buzzing noise, risk of
+        thermal failure.
+  \item \textbf{After:} silence on straights, fluid cornering, protection
+        against stalling.
+\end{itemize}
+
+\noindent The result is hardware longevity maintained even under aggressive PID
+tuning --- which is the condition that makes aggressive tuning worth attempting
+at all.
+
+\end{document}

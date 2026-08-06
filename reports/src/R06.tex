@@ -1,0 +1,205 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{From Line Following to F1-Style Control}
+\reportsubtitle{Coordinate system correction, lane centering, apex targeting and integral decay}
+\reportnumber{06}
+\reportdate{27 January 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Introduction}
+This report traces the evolution of the embedded software from a naive line
+follower to a racing-style controller with curvature prediction, trajectory
+management and hardware protection. Each section documents a problem encountered
+in testing and the modification that resolved it.
+
+\section{Phase 1: Perception Corrections}
+
+\subsection{The Pixy2 resolution error}
+
+\begin{problembox}[Symptom]
+Centring calculations sent the vehicle directly into the barrier on every
+attempt, regardless of tuning.
+\end{problembox}
+
+\noindent \textbf{Analysis.} The working assumption was a frame of
+$635 \times 415$ pixels, taken from the sensor specification. Although the
+sensor is indeed high definition, the Line Tracking API of the Pixy2 performs a
+drastic downscale before transmission over SPI, in order to reduce bandwidth.
+The coordinate frame actually delivered is:
+
+\begin{equation}
+X_{pixy} \in [0, 78], \qquad Y_{pixy} \in [0, 51]
+\end{equation}
+
+\noindent Using 635 as the reference produced a static error of approximately
+$\epsilon \approx -300$ against a valid range of roughly $\pm 39$, saturating
+the actuators instantaneously.
+
+\begin{solutionbox}[Correction]
+All constants were renormalised onto the reduced scale.
+\begin{lstlisting}[language=C]
+#define SCREEN_W   78.0f
+#define CENTER_X   39.0f    /* theoretical; 37.0 after calibration */
+\end{lstlisting}
+The theoretical optical centre is $78/2 = 39.0$. Calibration on the track
+subsequently fixed the working value at 37.0 to compensate for camera mounting.
+\end{solutionbox}
+
+\section{Phase 2: Advanced Algorithms}
+
+\subsection{From line following to lane centering}
+The initial approach tracked the principal vector, \code{vectors[0]}. In a
+corner this vector switches abruptly between the inner and outer track edge,
+causing a discontinuity of some twenty pixels in a single frame and a
+corresponding jolt in the steering command.
+
+\begin{solutionbox}[Correction]
+A function \code{AnalyzeTrack} was written to sort all visible vectors and
+identify the left and right lane edges separately and continuously. The control
+target becomes the midpoint between them --- an abstraction that remains
+continuous through a corner even as the individual edges change shape.
+\end{solutionbox}
+
+\subsection{Curvature prediction by asymmetry}
+Rather than reacting to positional error alone, the system evaluates the
+\emph{shape} of the road.
+
+\noindent\textbf{Principle.} In perspective, the inner edge of a bend becomes
+short and steep while the outer edge remains long. This difference appears
+before the vehicle is displaced from the centre line, making it a leading
+indicator.
+
+\begin{lstlisting}[language=C,caption={Normalised length asymmetry.}]
+float lengthAsymmetry = (LineL.length - LineR.length)
+                      / (LineR.length + LineL.length + 1.0f);
+\end{lstlisting}
+
+\noindent A negative value indicates a left-hand corner, a positive value a
+right-hand corner. The constant added to the denominator guards against division
+by zero when both lines are momentarily lost.
+
+\subsection{Apex targeting}
+Instead of remaining passively at the centre of the lane, the vehicle modifies
+its setpoint to cut the corner:
+
+\begin{lstlisting}[language=C,caption={Setpoint displacement on detected curvature.}]
+if (Car.curvature > 0.35f) targetOffset = APEX_OFFSET;
+\end{lstlisting}
+
+\noindent A curvature exceeding the threshold injects an artificial offset of
+twelve pixels toward the inside of the bend, reducing the centrifugal force
+experienced through the corner.
+
+\subsection{Predictive braking}
+Speed is coupled to the estimated severity of the approaching corner rather than
+to the current steering angle:
+
+\begin{lstlisting}[language=C,caption={Feed-forward speed law.}]
+float speedTarget = MAX_SPEED / (1.0f + (curveSeverity * BRAKE_AGGRESSION));
+\end{lstlisting}
+
+\noindent Because curvature rises while the vehicle is still on the approach
+straight, braking occurs before turn-in.
+
+\section{Phase 3: Closed-Loop Control}
+
+\subsection{The waddling problem}
+
+\begin{problembox}[Symptom]
+On exiting a corner the vehicle continued to steer slightly, oscillating from
+side to side down the following straight before eventually settling.
+\end{problembox}
+
+\noindent \textbf{Analysis.} This is integral windup. The integral term of the
+PID accumulates error throughout the corner, which is its purpose. When the
+vehicle straightens and the error returns to zero, the accumulated history does
+not, so the controller continues to command steering for a corner that no longer
+exists.
+
+\begin{solutionbox}[Integral decay --- active forgetting]
+Rather than only accumulating, the integral is multiplied by a factor below
+unity on every cycle:
+\begin{lstlisting}[language=C]
+integral = integral * 0.90f;   /* forget 10% of the past each cycle */
+integral += error * KI_STEER;
+\end{lstlisting}
+Formally, $I_k = \lambda I_{k-1} + \epsilon_k K_i$ with $\lambda = 0.90$. While
+error persists the term retains its useful value; once error disappears the
+accumulated history decays geometrically, emptying within roughly 200\,ms at
+100\,Hz. Corner exit became smooth and the oscillation disappeared entirely.
+\end{solutionbox}
+
+\subsection{Servo direction inversion}
+Testing showed the electronic differential operating correctly --- the outer
+wheel accelerating as intended --- while the front wheels steered in the
+opposite direction to that required.
+
+\begin{lstlisting}[language=C,caption={Sign inversion on the servo command only.}]
+mTimer_SetServoDuty(0, -filteredSteering + SERVO_OFFSET);
+\end{lstlisting}
+
+\noindent The inversion is applied to the servo command alone, leaving the
+differential calculation untouched.
+
+\section{Phase 4: Real-Time Optimisation and Protection}
+
+\subsection{Latency}
+
+\begin{problembox}[Symptom]
+The vehicle reacted with a visible delay, entering corners before beginning to
+steer.
+\end{problembox}
+
+\noindent \textbf{Cause.} A \code{printf} call inside the main loop.
+Transmitting characters over UART is extremely slow relative to the CPU, and the
+standard implementation blocks until each byte has been shifted out. A single
+debug line costs more time than an entire loop iteration is budgeted.
+
+\begin{solutionbox}[Correction]
+All logging was removed from the \code{for(;;)} loop. Status is instead
+indicated by the Pixy2 RGB LED, which costs nothing and is readable while the
+vehicle is moving.
+\end{solutionbox}
+
+\subsection{Servo protection}
+Following the failure of a steering servo, the combination of a high-frequency
+control loop and digital jitter was identified as the cause of thermal
+overload. Three protective measures were introduced:
+
+\begin{enumerate}
+  \item \textbf{Deadband.} Errors below a threshold are forced to zero, so
+        camera noise no longer drives the servo.
+        \begin{lstlisting}[language=C]
+if (fabs(error) < DEAD_BAND) error = 0.0f;
+        \end{lstlisting}
+  \item \textbf{Rate limiting.} Analog servos tolerate refresh rates poorly
+        above 100\,Hz. The loop is deliberately slowed.
+        \begin{lstlisting}[language=C]
+mDelay_DelayMs(10);   /* 100 Hz maximum */
+        \end{lstlisting}
+  \item \textbf{Output smoothing.} A first-order low-pass filter prevents the
+        abrupt command steps that strip gear teeth.
+        \begin{lstlisting}[language=C]
+filteredSteering = (filteredSteering * 0.4f) + (rawSteering * 0.6f);
+        \end{lstlisting}
+\end{enumerate}
+
+\section{Conclusion}
+The firmware is the product of a substantial iteration. The work presented here:
+
+\begin{enumerate}
+  \item resolved the coordinate system error that made centring impossible;
+  \item created a perception layer capable of predicting road geometry from
+        left/right asymmetry;
+  \item stabilised the controller with integral decay, eliminating waddling;
+  \item protected the hardware with frequency and amplitude limits.
+\end{enumerate}
+
+\noindent The vehicle now adapts its speed before corners, targets the apex, and
+responds without latency or oscillation. The complete control architecture,
+including block diagrams and the degraded-mode logic, is developed in Report 07.
+
+\end{document}

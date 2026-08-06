@@ -1,0 +1,223 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{Roadmap: Polynomial Modelling and Adaptive Control}
+\reportsubtitle{Least-squares track estimation and model reference adaptive control}
+\reportnumber{13}
+\reportdate{18 February 2026}
+\begin{document}
+\maketitle
+\begin{abstract}
+\noindent This document defines a migration strategy from reactive control ---
+a PID acting on vector data --- toward a predictive and adaptive architecture.
+It sets out the mathematical foundations of polynomial regression by least
+squares and of model reference adaptive control using sensor fusion between the
+inertial measurement unit and the camera. It concludes with an implementation
+plan divided into unit tasks, so that integration onto the MK64F12 can proceed
+incrementally without regression.
+\end{abstract}
+\tableofcontents
+\newpage
+
+\section{Objectives}
+The current architecture --- vector sorting with PID --- performs well but is
+limited by its reactive nature: it corrects error once that error is visible.
+The objective is an architecture that:
+
+\begin{enumerate}
+  \item models the road as a continuous second-degree curve, to anticipate real
+        curvature;
+  \item verifies the physical behaviour of the vehicle using the gyroscope;
+  \item adapts its gains in real time if the vehicle slides, whether
+        understeering or oversteering.
+\end{enumerate}
+
+\section{Mathematical Foundations}
+
+\subsection{Polynomial modelling of the road}
+The Pixy2 supplies a cloud of discrete points. The equation of the curve passing
+through the middle of those points is required. In the camera frame, with $Y$ as
+depth and $X$ as lateral position, the chosen model is:
+
+\begin{equation}
+x(y) = a \cdot y^2 + b \cdot y + c
+\end{equation}
+
+\noindent Each coefficient carries direct physical meaning:
+
+\begin{itemize}
+  \item $c$ --- \textbf{offset}: the lateral position of the vehicle at $y = 0$.
+  \item $b$ --- \textbf{heading}: the angle of approach to the line.
+  \item $a$ --- \textbf{curvature}: the intensity of the bend, with radius
+        $R \approx 1/2a$.
+\end{itemize}
+
+\subsubsection{Solution by least squares}
+To determine $a$, $b$ and $c$ from $N$ points $(x_i, y_i)$, the matrix system is
+solved:
+
+\begin{equation}
+Y = M \cdot \Theta
+\end{equation}
+
+\noindent where $Y$ is the vector of $x_i$, $M$ the matrix of powers of $y_i$,
+and $\Theta = [a, b, c]^T$ the coefficient vector. The optimal solution is given
+by the normal equation:
+
+\begin{equation}
+\Theta = (M^T M)^{-1} M^T Y
+\end{equation}
+
+\noindent Implementation on the microcontroller requires:
+
+\begin{enumerate}
+  \item construction of the $3 \times 3$ matrix $M^T M$ and the $3 \times 1$
+        vector $M^T Y$;
+  \item inversion of the $3 \times 3$ matrix, by Cramer's rule or Gaussian
+        elimination;
+  \item the final multiplication.
+\end{enumerate}
+
+\subsection{Vehicle model}
+Once the curvature coefficient $a$ is known, the ideal rotation rate of the
+vehicle, $\omega_{ref}$, can be predicted. From the kinematic bicycle model:
+
+\begin{equation}
+\delta_{servo} \approx L \cdot (2a)
+\end{equation}
+\begin{equation}
+\omega_{ref} = \frac{V}{L}\tan(\delta_{servo})
+\end{equation}
+
+\noindent where $L$ is the wheelbase, the distance between front and rear axles,
+approximately 0.26\,m, and $V$ the longitudinal speed.
+
+\subsection{Model reference adaptive control}
+MRAC compares the theoretical rotation $\omega_{ref}$ against the actual
+rotation measured by the gyroscope, $\omega_{mes}$. The slip error is:
+
+\begin{equation}
+e(t) = \omega_{mes}(t) - \omega_{ref}(t)
+\end{equation}
+
+\noindent The adaptation law, simplified for real-time execution, modifies the
+differential gain $K_{diff}$:
+
+\begin{equation}
+K_{diff}(t+1) = K_{diff}(t) - \gamma \cdot e(t) \cdot \mathrm{sgn}(\delta)
+\end{equation}
+
+\noindent If the vehicle is not turning enough, $\omega_{mes} < \omega_{ref}$,
+the gain increases to force rotation through the rear motors.
+
+\section{Implementation Plan}
+This plan divides the work into testable unit tasks. \textbf{Do not proceed to
+step $N+1$ until step $N$ has been validated.}
+
+\subsection{Phase 1: Mastering the IMU}
+\noindent\textbf{Objective:} read the gyroscope and accelerometer over
+I\textsuperscript{2}C.
+
+\begin{enumerate}
+  \item \textbf{I\textsuperscript{2}C configuration.}
+        \begin{itemize}
+          \item Create a new empty project, so that the working vehicle code
+                cannot be broken.
+          \item Configure the SDA and SCL pins and set the bus clock to
+                400\,kHz.
+        \end{itemize}
+  \item \textbf{Low-level communication.}
+        \begin{itemize}
+          \item Write \code{I2C\_ReadRegister(address, reg)}.
+          \item Read the \code{WHO\_AM\_I} register of the sensor, typically an
+                FXOS8700 or MPU6050, and verify it returns the expected fixed
+                value, for example \code{0xC7}.
+        \end{itemize}
+  \item \textbf{Raw data acquisition.}
+        \begin{itemize}
+          \item Read the gyroscope data registers for the X, Y and Z axes.
+          \item Convert the raw 16-bit integers to degrees per second using the
+                sensor sensitivity, for example 0.061\,mdps/LSB.
+        \end{itemize}
+  \item \textbf{Zero calibration.}
+        \begin{itemize}
+          \item At startup, with the robot stationary, read 100 samples and
+                compute the mean as an offset.
+          \item Subtract that offset from every subsequent reading. Without this
+                the gyroscope reports a slow constant rotation while stationary,
+                and the adaptive loop will chase it indefinitely.
+        \end{itemize}
+\end{enumerate}
+
+\subsection{Phase 2: Embedded mathematics}
+\noindent\textbf{Objective:} implement polynomial regression in pure C.
+
+\begin{enumerate}
+  \item \textbf{Matrix library.}
+        \begin{itemize}
+          \item Define \code{Matrix3x3} and \code{Vector3} structures.
+          \item Implement matrix-vector multiplication.
+          \item Implement $3 \times 3$ inversion using the explicit determinant
+                formula.
+        \end{itemize}
+  \item \textbf{Least-squares algorithm.}
+        \begin{itemize}
+          \item Create
+                \code{PolyFit(Point points[], int n, float *a, float *b, float *c)}.
+          \item The function must build the sums $\sum y^2$, $\sum y^3$ and so
+                on, and populate $M^T M$.
+          \item \textbf{Unit tests.} Supply three collinear points at $x = 0$ and
+                verify $a \approx 0$, $b \approx 0$. Supply a curve $x = y^2$
+                and verify $a \approx 1$. Supply points sharing one $y$ value
+                and confirm the singular case is detected rather than returning
+                \code{NaN}.
+        \end{itemize}
+\end{enumerate}
+
+\subsection{Phase 3: Vision integration}
+\noindent\textbf{Objective:} replace head/tail vectors with the polynomial.
+
+\begin{enumerate}
+  \item \textbf{Point extraction.} Modify \code{AnalyzeTrack}. Instead of
+        searching for minima and maxima, store every valid $(x,y)$ point of the
+        detected segments in an array \code{Point\_t cloud[10]}.
+  \item \textbf{Trajectory computation.} Call \code{PolyFit} on the point cloud
+        and recover $a$, the curvature, and $c$, the lateral error at $y = 0$.
+  \item \textbf{Connection to the existing PID.} Replace the \code{error} input
+        of the current controller with the term $c$. \textbf{Track test:} verify
+        the vehicle follows the line at least as well as before --- a regression
+        test.
+\end{enumerate}
+
+\subsection{Phase 4: Fusion and adaptive control}
+\noindent\textbf{Objective:} close the loop with the gyroscope.
+
+\begin{enumerate}
+  \item \textbf{Reference model.} In the main loop, compute $\omega_{ref}$ from
+        the current speed and servo angle.
+  \item \textbf{Model error.} Read the calibrated gyroscope Z axis to obtain
+        $\omega_{mes}$ and compute
+        $\mathrm{err} = \omega_{mes} - \omega_{ref}$.
+  \item \textbf{MRAC by gain scheduling.}
+        \begin{lstlisting}[language=C]
+if (abs(err) > SLIP_TOLERANCE) {
+    /* the vehicle is sliding or not rotating enough */
+    DIFF_STRENGTH += 0.001f * sgn(err);
+} else {
+    DIFF_STRENGTH = 0.17f;      /* return to nominal */
+}
+        \end{lstlisting}
+  \item \textbf{Final validation.} Place the vehicle on a tight corner. Observe
+        whether it struggles less and whether the differential engages more
+        strongly of its own accord.
+\end{enumerate}
+
+\section{Conclusion}
+This roadmap permits a controlled transition toward an industrial-grade control
+architecture. By separating the IMU implementation, the matrix mathematics and
+the control logic into independent phases, the risk of breaking working code is
+minimised.
+
+Phase 2 is the critical path. Once the polynomial is reliable, the addition of
+the gyroscope in Phase 4 will transform the behaviour of the vehicle.
+
+\end{document}

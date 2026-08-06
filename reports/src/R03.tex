@@ -1,0 +1,130 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{nxpreport}
+\title{Analog Motor Control via ADC}
+\reportsubtitle{Potentiometer acquisition and normalisation to a motor command}
+\reportnumber{03}
+\reportdate{21 January 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Objective}
+Before autonomous control exists, the propulsion chain must be exercisable by
+hand. This report documents the acquisition path from a potentiometer, through
+the 16-bit analog to digital converter, to a normalised floating-point motor
+command --- providing both a bring-up tool and a means of adjusting parameters
+without recompiling.
+
+\section{Hardware}
+
+\subsection{Microcontroller}
+The MK64FN1M0VLL12 is built on an ARM Cortex-M4 core running at 120\,MHz. Two
+modules are relevant here:
+
+\begin{itemize}
+  \item \textbf{ADC} --- a 16-bit successive-approximation converter mapping
+        0--3.3\,V onto an unsigned integer range.
+  \item \textbf{FTM} --- the timer modules generating the PWM that drives the
+        H-bridge, as configured in Report 02.
+\end{itemize}
+
+\subsection{Potentiometer}
+A potentiometer acts as a variable voltage divider. Supplied between 0\,V and
+3.3\,V, the wiper delivers a voltage proportional to shaft angle:
+
+\begin{equation}
+V_{out} = V_{ref} \times \frac{\theta}{\theta_{max}}
+\end{equation}
+
+\section{Conversion}
+The converter samples the wiper voltage and produces an unsigned 16-bit result,
+$2^{16} = 65536$ levels:
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Input voltage} & \textbf{ADC result} \\
+\midrule
+0\,V     & 0 \\
+1.65\,V  & $\approx$ 32768 \\
+3.3\,V   & 65535 \\
+\bottomrule
+\end{tabular}
+\caption{Transfer characteristic of the 16-bit converter.}
+\end{table}
+
+\section{Software}
+
+\subsection{Blocking read}
+Acquisition uses polling:
+
+\begin{lstlisting}[language=C,caption={ADC read sequence.}]
+iAd_SelectChannel(kADC_SE3);                    /* 1. select channel   */
+while (iAd_GetCompleteConvStatus() == false)    /* 2. busy wait        */
+    ;
+aRet = iAd_GetResult();                         /* 3. read 0..65535    */
+\end{lstlisting}
+
+\noindent The processor selects the channel connected to the potentiometer,
+then loops until the COCO (conversion complete) flag is raised in the
+\code{ADC1->SC1} register. The approach is simple and correct, but it blocks the
+processor for the duration of the conversion --- a few microseconds.
+
+\begin{keypoint}[When this matters]
+For bring-up, manual driving and parameter adjustment, polling is entirely
+adequate. In a hard real-time control loop with many analog channels, the ADC
+interrupt or the DMA controller of the MK64FN1M0VLL12 would be the appropriate
+optimisation. The vehicle never reached that threshold.
+\end{keypoint}
+
+\subsection{Normalisation}
+The motor abstraction expects a float in $[-1.0, +1.0]$. The conversion applied
+is:
+
+\begin{equation}
+V = \frac{\mathrm{ADC}}{-32768.0} + 1.0
+\end{equation}
+
+\noindent Evaluated at the reference points:
+
+\begin{itemize}
+  \item $\mathrm{ADC} = 0$ (0\,V): $0 + 1 = +1.0$ --- maximum forward.
+  \item $\mathrm{ADC} = 32768$ (1.65\,V): $-1 + 1 = 0.0$ --- stopped.
+  \item $\mathrm{ADC} = 65535$ (3.3\,V): $-2 + 1 = -1.0$ --- maximum reverse.
+\end{itemize}
+
+\noindent The negative divisor is deliberate. It inverts the natural sense of
+the potentiometer to match the physical wiring orientation on this vehicle; a
+differently wired unit requires the opposite sign.
+
+\subsection{Integration}
+The complete manual control path is a single statement:
+
+\begin{lstlisting}[language=C,caption={Direct potentiometer to motor path.}]
+mTimer_SetMotorDuty(mAd_Read(kPot1), mAd_Read(kPot2));
+\end{lstlisting}
+
+\noindent Both potentiometers are read in sequence and the normalised values
+passed straight to the PWM manager, which adjusts the duty cycle of each motor.
+
+\section{Motor Current Feedback}
+A second analog channel is available and worth recording here. The MC33887
+reports its delivered current on a feedback pin routed to \pin{PTB1}, which is
+\code{ADC0\_SE9}. This is the same pin the FRDM-K64F Ethernet configuration
+claimed, as documented in Report 01.
+
+A stalled or obstructed motor draws substantially more current than one turning
+freely, so this channel provides the basis for an overcurrent cut-out. The pin
+and the conversion path have been validated; the protection logic itself was
+not completed within the project timeframe and remains recommended future work.
+
+\section{Conclusion}
+The acquisition chain is complete, from the physical sensor through digital
+conversion to the actuator. Polling is simple and effective for demonstration
+and test purposes; for advanced robotic applications requiring strict real-time
+behaviour, ADC interrupts or DMA would be the appropriate next step. With manual
+control established, the vehicle can be exercised safely while the autonomous
+subsystems are developed.
+
+\end{document}
