@@ -51,39 +51,39 @@ Classification is on the stopwatch, with a system of penalties and bonuses layer
 
 This repository is structured as a chronological course. We highly recommend following the modules in order:
 
-### **Module 1: Hardware Deep-Dive & The Physical Build**
+### **[Module 1: Hardware Deep-Dive & The Physical Build](#module-1-hardware-deep-dive--mcu-fundamentals-️)**
 Get to know the chassis, the motors, and the silicon. We break down the difference between a physical pin, an electrical signal, and an internal MCU interface (GPIO, SPI, I2C, PWM). Includes schematics and wiring photos!
 
-### **Module 2: The Pin Muxing Architecture (Getting it Right)**
+### **[Module 2: The Pin Muxing Architecture (Getting it Right)](#module-2-the-pin-muxing-architecture-)**
 Learn how to configure the K64F's internal multiplexer. We'll dive into bare-metal coding to assign `ALT` modes and fix notorious hardware conflicts—specifically preventing the default FRDM-K64F UART and Ethernet settings from hijacking our motor control pins.
 
-### **Module 3: Low-Level Control (ADC & PWM)**
+### **[Module 3: Low-Level Control (ADC & PWM)](#module-3-low-level-control-adc--pwm-️)**
 Time to make things move. We cover:
 * **Analog-to-Digital Conversion (ADC):** Reading potentiometers to test input systems.
 * **FlexTimer (FTM):** Configuring the timer modules (FTM0 & FTM2) to generate precise PWM signals (20kHz for motors, 50-100Hz for servos).
 
-### **Module 4: Machine Vision & Memory Management (Pixy2)**
+### **[Module 4: Machine Vision & Memory Management (Pixy2)](#module-4-machine-vision--memory-management-pixy2-️)**
 Interfacing with the Pixy2 camera via SPI. We tackle C++ memory management, explaining why we use dynamic `std::vector` containers instead of fixed arrays to prevent crashes, and how to filter out visual noise (like sun glare) using Euclidean norm calculations.
 
-### **Module 5: Control Theory (Building the Custom PID)**
+### **[Module 5: Control Theory (Building the Custom PID)](#module-5-control-theory-building-the-custom-pid-)**
 From basic line-following to advanced stability. We build a custom PID controller and solve the dreaded "Waddling" (oscillation) problem using an advanced mathematical concept called **Integral Decay**, which naturally bleeds off error accumulation in straightaways.
 
-### **Module 6: F1-Style Racing Algorithms**
+### **[Module 6: F1-Style Racing Algorithms](#module-6-f1-style-racing-algorithms-)**
 Taking the training wheels off. We implement predictive algorithms:
 * **Lookahead:** Dissociating the "Head" and "Tail" of a vector for better reaction times.
 * **Asymmetry:** Calculating the geometry of the track to predict curves before entering them.
 * **Apex Targeting:** Dynamically shifting the track's center point with an artificial offset to cut corners like a real race car.
 
-### **Module 7: Hardware Security & Robustness**
+### **[Module 7: Hardware Security & Robustness](#module-7-hardware-security--robustness-️)**
 How to make your car bulletproof. We implement a software **"Servo Saver"** incorporating:
 * **Deadband:** Ignoring micro-jitters to prevent overheating.
 * **Low-Pass Filter:** Soft-starting servo movements to protect gears.
 * **Watchdog:** An emergency timeout to cut motor power if the car loses sight of the track.
 
-### **Module 8: The Complete Firmware, Line by Line**
+### **[Module 8: The Complete Firmware, Line by Line](#module-8-the-complete-firmware-line-by-line-)**
 Everything assembled into one file. We walk the finished `nxpcup_ARC_c++.cpp` from top to bottom, with every constant traced back to the module that justified it, and the build-flash-drive sequence to get it running.
 
-### **Module 9: Where This Goes Next**
+### **[Module 9: Where This Goes Next](#module-9-where-this-goes-next-)**
 The roads we mapped but did not finish: polynomial track modelling by least squares, adaptive control (MRAC) using the onboard gyroscope, behavioural cloning with a neural network on the FRDM-MCXN947, and Model Predictive Control on the S32K144.
 
 ### **Appendices**
@@ -104,7 +104,7 @@ Each module contains detailed `README` explanations, schematic images to trace c
 * **`Kicad/`** — schematic and MCU symbol/footprint.
 * **`pic/`** — photographs, schematics and screenshots referenced throughout.
 
-> 💡 **In a hurry?** If you already have a working car and just want the lessons, read Module 2 §4–6 (pin conflicts), Module 4 §5–7 (the bug that cost us months), and Module 7 (how not to destroy your servo). Those three sections contain most of the pain.
+> 💡 **In a hurry?** If you already have a working car and just want the lessons, read [Module 2 §4](#4--conflict-1-ethernet-owns-your-motor-pins)–6 (pin conflicts), [Module 4 §5](#5--the-bug-that-cost-us-months)–7 (the bug that cost us months), and Module 7 (how not to destroy your servo). Those three sections contain most of the pain.
 
 
 ---
@@ -218,7 +218,7 @@ However, using a different board's SDK introduces a massive hidden problem. The 
 ### ⏭️ Next Step: Taking Back Control
 Now that we know our hardware and understand that our SDK is secretly trying to configure pins for a different board, we have to fight back! 
 
-Join us in **[Module 2: The Pin Muxing Architecture]**, where we will dive into bare-metal C programming to delete the FRDM-K64F defaults and manually route the K64F's internal multiplexer to our motors and sensors.
+Join us in **[Module 2: The Pin Muxing Architecture](#module-2-the-pin-muxing-architecture-)**, where we will dive into bare-metal C programming to delete the FRDM-K64F defaults and manually route the K64F's internal multiplexer to our motors and sensors.
 
 ---
 
@@ -560,7 +560,7 @@ Only when all three pass do you have a board you can trust.
 
 The pins are ours. The board runs cool. Nothing is fighting for control of the multiplexer any more — and that means we can finally put a signal on those motor pins and watch a wheel spin.
 
-Join us in **[Module 3: Low-Level Control (ADC & PWM)]**, where we configure the FlexTimer modules to generate precise PWM, decode the MC33887's truth table, and — before we let a single volt near the steering servo — put three protective limits in place that will save you the burnt resistor we did not avoid.
+Join us in **[Module 3: Low-Level Control (ADC & PWM)](#module-3-low-level-control-adc--pwm-️)**, where we configure the FlexTimer modules to generate precise PWM, decode the MC33887's truth table, and — before we let a single volt near the steering servo — put three protective limits in place that will save you the burnt resistor we did not avoid.
 
 ---
 
@@ -892,7 +892,7 @@ A servo that is silent and cool at rest is a servo that will survive the season.
 
 We can drive the car — but only by hand. It has no idea where the track is. To become autonomous it needs to see, and that means the Pixy2.
 
-Join us in **[Module 4: Machine Vision & Memory Management (Pixy2)]**, where we wire the camera over SPI, discover that its documented resolution is not the resolution it actually gives you, and confront the single bug that cost us more time than everything else in this project combined.
+Join us in **[Module 4: Machine Vision & Memory Management (Pixy2)](#module-4-machine-vision--memory-management-pixy2-️)**, where we wire the camera over SPI, discover that its documented resolution is not the resolution it actually gives you, and confront the single bug that cost us more time than everything else in this project combined.
 
 ---
 
@@ -924,7 +924,7 @@ Two practical notes.
 
 **The `FrameReady` line.** The shield exposes a `LSC1_FrameReady` signal intended to tell the MCU when a new image is available. We cut that wire and never missed it — the Pixy2 library polls over SPI perfectly well, and one fewer pin is one fewer thing to configure.
 
-**Where the mux happens.** As covered in Module 2 Section 10, you will not find `PTD4`–`PTD7` in `pin_mux.c`. The ARC driver `iSpi.c` configures them itself when `mSpi_Open()` runs. This is correct behaviour, not an omission.
+**Where the mux happens.** As covered in [Module 2 Section 10](#10-what-is-not-in-this-file), you will not find `PTD4`–`PTD7` in `pin_mux.c`. The ARC driver `iSpi.c` configures them itself when `mSpi_Open()` runs. This is correct behaviour, not an omission.
 
 ---
 
@@ -1254,7 +1254,7 @@ We did not need intersection handling for our track layout. If yours has one, th
 
 We can see the track. We can measure how far off-centre we are, in pixels, several times a second. What we cannot yet do is turn that number into a steering command that keeps the car on the road instead of oscillating down it like a duck.
 
-Join us in **[Module 5: Control Theory (Building the Custom PID)]**, where we build the controller from first principles, discover why a textbook PID makes our car waddle out of every corner, and fix it with a technique that quietly forgets the past.
+Join us in **[Module 5: Control Theory (Building the Custom PID)](#module-5-control-theory-building-the-custom-pid-)**, where we build the controller from first principles, discover why a textbook PID makes our car waddle out of every corner, and fix it with a technique that quietly forgets the past.
 
 ---
 
@@ -1562,7 +1562,7 @@ Tuning three interacting gains at once is guesswork. Do it in this sequence and 
 5. **Add a trace of $K_i$** — 0.001 or 0.002, no more. Its only job is removing the small standing error in long bends. Too much and the waddling returns even with decay.
 6. **Turn the racing line back on.** Restore `APEX_OFFSET` and adjust it for your track.
 
-If the car is unstable at step 3 no matter how small $K_p$ gets, stop tuning and go back to Module 4 Section 7. Check your endpoint sorting. We learned that the hard way.
+If the car is unstable at step 3 no matter how small $K_p$ gets, stop tuning and go back to [Module 4 Section 7](#7--the-one-line-fix). Check your endpoint sorting. We learned that the hard way.
 
 ---
 
@@ -1587,7 +1587,7 @@ We now have a car that follows a line cleanly and exits corners without waddling
 
 A race car does not wait to be pushed off line before reacting. It sees the corner coming, brakes before entering, and cuts to the inside.
 
-Join us in **[Module 6: F1-Style Racing Algorithms]**, where we stop reacting and start predicting.
+Join us in **[Module 6: F1-Style Racing Algorithms](#module-6-f1-style-racing-algorithms-)**, where we stop reacting and start predicting.
 
 ---
 
@@ -1855,7 +1855,7 @@ Our car now predicts corners, brakes before them, cuts to the apex, and helps it
 
 It is also, right now, capable of destroying itself. A servo asked for too much will burn a resistor. A car that loses sight of the track will accelerate into a wall at full speed. Speed without protection is just an expensive way to break things.
 
-Join us in **[Module 7: Hardware Security & Robustness]**, where we build the five-layer Servo Saver in full, add a watchdog, and make the car safe enough to actually race.
+Join us in **[Module 7: Hardware Security & Robustness](#module-7-hardware-security--robustness-️)**, where we build the five-layer Servo Saver in full, add a watchdog, and make the car safe enough to actually race.
 
 ---
 
@@ -2083,7 +2083,7 @@ else
 
 The drive motors deserve the same protection as the servo.
 
-`PTB1` (`ADC0_SE9`) carries the MC33887's current feedback, as introduced in Module 3 Section 12. A stalled drive motor — wheel jammed against a barrier, car wedged, gearbox seized — draws far more current than one spinning freely, and it will draw it indefinitely.
+`PTB1` (`ADC0_SE9`) carries the MC33887's current feedback, as introduced in [Module 3 Section 12](#12-reading-motor-current-on-ptb1). A stalled drive motor — wheel jammed against a barrier, car wedged, gearbox seized — draws far more current than one spinning freely, and it will draw it indefinitely.
 
 The logic is the watchdog pattern applied to current:
 
@@ -2163,7 +2163,7 @@ Run this before every session. It takes two minutes and has caught real problems
 
 **Power on, car on blocks**
 
-- [ ] MCU cool after two minutes idle (if warm → pin conflict, Module 2 §4)
+- [ ] MCU cool after two minutes idle (if warm → pin conflict, [Module 2 §4](#4--conflict-1-ethernet-owns-your-motor-pins))
 - [ ] Pixy2 LED green — camera detecting the track
 - [ ] Servo silent and centred at rest (if buzzing → deadband, §3)
 - [ ] Steering sweeps freely, no contact at full lock (if contact → limit, §5)
@@ -2187,7 +2187,7 @@ Run this before every session. It takes two minutes and has caught real problems
 
 Every subsystem now exists: pin routing, PWM, vision with sorted endpoints, a decaying PID, predictive racing logic, and five layers of protection.
 
-Join us in **[Module 8: The Complete Firmware, Line by Line]**, where we put it all together and walk through the finished code with every constant traced back to the module that justified it.
+Join us in **[Module 8: The Complete Firmware, Line by Line](#module-8-the-complete-firmware-line-by-line-)**, where we put it all together and walk through the finished code with every constant traced back to the module that justified it.
 
 ---
 
@@ -2223,7 +2223,7 @@ extern "C" {
 #include "Pixy/Pixy2SPI_SS.h"
 ```
 
-Every C driver sits inside `extern "C"`. Every C++ header sits outside. Get this wrong and the linker fails with a message that points nowhere — Module 2 Section 1.
+Every C driver sits inside `extern "C"`. Every C++ header sits outside. Get this wrong and the linker fails with a message that points nowhere — [Module 2 Section 1](#1-two-traps-before-you-compile-anything).
 
 ---
 
@@ -2233,22 +2233,22 @@ Every tunable lives at the top of the file. Nothing is buried in the logic.
 
 | Constant | Value | Purpose | Justified in |
 |---|---|---|---|
-| `MIN_LINE_LENGTH` | 12.0 | Reject glare and seams | M4 §8 |
-| `SCREEN_W` | 78.0 | Real Pixy2 frame width | M4 §3 |
-| `CENTER_X` | 37.0 | Measured optical centre | M4 §12 |
-| `TRACK_WIDTH_STD` | 44.22 | Measured lane width, in px | M4 §12 |
-| `MAX_SPEED` | 0.60 | Straight-line speed | M6 §5 |
-| `CORNER_SPEED` | 0.35 | Guaranteed floor in a bend | M6 §5 |
-| `SINGLE_LINE_SPEED` | 0.40 | Reduced speed on one edge | M6 §9 |
-| `KP_STEER` | 0.04 | Proportional gain | M5 §11 |
-| `KD_STEER` | 0.040 | Derivative gain — beats latency | M5 §8 |
-| `KI_STEER` | 0.00 | Integral gain — set per track | M5 §12 |
-| `APEX_OFFSET` | 0.00 | Racing line — set per track | M6 §8 |
-| `DIFF_STRENGTH` | 0.17 | Electronic differential | M6 §7 |
-| `DEAD_BAND` | 2.00 | Anti-jitter zone | M7 §3 |
-| `SERVO_MAX_LIMIT` | 1.00 | **Measure yours** — anti-stall | M7 §5 |
-| `SERVO_OFFSET` | −0.1 | Mechanical trim | M3 §9 |
-| `LOST_TIMEOUT` | 10 | Watchdog, ≈100 ms | M7 §7 |
+| `MIN_LINE_LENGTH` | 12.0 | Reject glare and seams | [M4 §8](#8-rejecting-glare-with-the-euclidean-norm) |
+| `SCREEN_W` | 78.0 | Real Pixy2 frame width | [M4 §3](#3-️-the-resolution-lie) |
+| `CENTER_X` | 37.0 | Measured optical centre | [M4 §12](#12-calibrating-center_x-and-track-width) |
+| `TRACK_WIDTH_STD` | 44.22 | Measured lane width, in px | [M4 §12](#12-calibrating-center_x-and-track-width) |
+| `MAX_SPEED` | 0.60 | Straight-line speed | [M6 §5](#5-predictive-braking-feed-forward) |
+| `CORNER_SPEED` | 0.35 | Guaranteed floor in a bend | [M6 §5](#5-predictive-braking-feed-forward) |
+| `SINGLE_LINE_SPEED` | 0.40 | Reduced speed on one edge | [M6 §9](#9-single-line-mode-inventing-the-missing-edge) |
+| `KP_STEER` | 0.04 | Proportional gain | [M5 §11](#11-the-tuning-recipe-in-order) |
+| `KD_STEER` | 0.040 | Derivative gain — beats latency | [M5 §8](#8-️-why-k_d--k_p-here) |
+| `KI_STEER` | 0.00 | Integral gain — set per track | [M5 §12](#12-setting-your-own-numbers) |
+| `APEX_OFFSET` | 0.00 | Racing line — set per track | [M6 §8](#8-apex-targeting) |
+| `DIFF_STRENGTH` | 0.17 | Electronic differential | [M6 §7](#7-the-electronic-differential) |
+| `DEAD_BAND` | 2.00 | Anti-jitter zone | [M7 §3](#3-layer-2-the-deadband) |
+| `SERVO_MAX_LIMIT` | 1.00 | **Measure yours** — anti-stall | [M7 §5](#5-layer-4-amplitude-limit-anti-stall) |
+| `SERVO_OFFSET` | −0.1 | Mechanical trim | [M3 §9](#9-finding-servo-zero-direction-and-channel) |
+| `LOST_TIMEOUT` | 10 | Watchdog, ≈100 ms | [M7 §7](#7-the-watchdog) |
 
 A few values live inline rather than as named constants: the integral decay factor `0.90`, its saturation limit `0.15`, the deadband bleed `0.8`, the servo smoothing `0.4 / 0.6`, the curvature fusion weights `0.6 / 1.6`, the apex threshold `0.35`, the brake aggression `1.2`, and the loop delay `10` ms. Promoting them to `#define`s is a worthwhile first tidy-up.
 
@@ -2322,11 +2322,11 @@ void AnalyzeTrack(Pixy2SPI_SS &pixy, LineData_t *left, LineData_t *right) {
 
 Reading it as five steps:
 
-1. **Read everything, then read the count separately.** `getAllFeatures()` fills the buffer; `numVectors` says how full it is. Conflating the two is the Module 4 §5 bug.
+1. **Read everything, then read the count separately.** `getAllFeatures()` fills the buffer; `numVectors` says how full it is. Conflating the two is the [Module 4 §5](#5--the-bug-that-cost-us-months) bug.
 2. **Invalidate first.** Both edges are marked invalid before the loop. A stale `valid` flag from the previous frame is worse than no data at all.
-3. **Filter.** Segments shorter than `MIN_LINE_LENGTH` are glare or seams and never reach the controller (M4 §8).
+3. **Filter.** Segments shorter than `MIN_LINE_LENGTH` are glare or seams and never reach the controller ([M4 §8](#8-rejecting-glare-with-the-euclidean-norm)).
 4. **Classify.** Midpoint X against `CENTER_X` splits left from right.
-5. **Select, winner-takes-all.** Keep only the candidate with the largest Y — nearest the bumper — per side (M4 §9).
+5. **Select, winner-takes-all.** Keep only the candidate with the largest Y — nearest the bumper — per side ([M4 §9](#9-left-right-and-winner-takes-all)).
 
 Everything downstream trusts this function completely. That is why it does the paranoid work.
 
@@ -2341,18 +2341,18 @@ Nine stages, each mapping to a module.
 AnalyzeTrack(pixy, &LineL, &LineR);
 ```
 
-**Stage 2 — Watchdog** (M7 §7).
+**Stage 2 — Watchdog** ([M7 §7](#7-the-watchdog)).
 ```cpp
 if (!LineL.valid && !LineR.valid) lostCounter++;
 else                              lostCounter = 0;
 bool emergencyStop = (lostCounter > LOST_TIMEOUT);
 ```
 
-**Stage 3 — Predict curvature** (M6 §3–4). Both edges → asymmetry fusion. One edge → its angle plus a bias. Neither → last known value. Then low-pass.
+**Stage 3 — Predict curvature** ([M6 §3](#3-curvature-from-asymmetry)–4). Both edges → asymmetry fusion. One edge → its angle plus a bias. Neither → last known value. Then low-pass.
 
-**Stage 4 — Locate the lane centre** (M6 §9). Midpoint if both edges, reconstruction with lane width if one, last valid position otherwise.
+**Stage 4 — Locate the lane centre** ([M6 §9](#9-single-line-mode-inventing-the-missing-edge)). Midpoint if both edges, reconstruction with lane width if one, last valid position otherwise.
 
-**Stage 5 — Apply the racing line** (M6 §8).
+**Stage 5 — Apply the racing line** ([M6 §8](#8-apex-targeting)).
 ```cpp
 float targetOffset = 0.0f;
 if (Car.curvature > 0.35f) targetOffset = -APEX_OFFSET;
@@ -2361,11 +2361,11 @@ else if (Car.curvature < -0.35f) targetOffset = APEX_OFFSET;
 error = (centerPos - CENTER_X) - targetOffset;
 ```
 
-**Stage 6 — Deadband** (M7 §3). Zero the error and bleed the integral inside the tolerance band.
+**Stage 6 — Deadband** ([M7 §3](#3-layer-2-the-deadband)). Zero the error and bleed the integral inside the tolerance band.
 
-**Stage 7 — Speed** (M6 §5). Emergency stop → 0. Single line → `SINGLE_LINE_SPEED`. Otherwise scaled by curvature, with `CORNER_SPEED` as a hard floor. The asymmetric ramps of M6 §6 are not in this build and are the natural next addition.
+**Stage 7 — Speed** ([M6 §5](#5-predictive-braking-feed-forward)). Emergency stop → 0. Single line → `SINGLE_LINE_SPEED`. Otherwise scaled by curvature, with `CORNER_SPEED` as a hard floor. The asymmetric ramps of [M6 §6](#6-speed-ramps-and-traction-control) are not in this build and are the natural next addition.
 
-**Stage 8 — PID with decay** (M5 §7).
+**Stage 8 — PID with decay** ([M5 §7](#7-integral-decay-i_k--090i_k-1--epsilon_k-k_i)).
 ```cpp
 float P = error * KP_STEER;
 float D = (error - prevError) * KD_STEER;
@@ -2394,7 +2394,7 @@ mTimer_SetServoDuty(1, -filteredSteering + SERVO_OFFSET);
 mDelay_DelayMs(10);
 ```
 
-Note the minus sign on the servo command (M3 §9) and the delay that must never be deleted (M7 §6).
+Note the minus sign on the servo command ([M3 §9](#9-finding-servo-zero-direction-and-channel)) and the delay that must never be deleted ([M7 §6](#6-layer-5-rate-limiting)).
 
 ---
 
@@ -2402,7 +2402,7 @@ Note the minus sign on the servo command (M3 §9) and the delay that must never 
 
 **Build.** Import `project/MK64F12_Project` into MCUXpresso with the FRDM-K64F SDK installed. Everything is already in place — the ARC framework, the Pixy2 library, our `pin_mux.c` and the main file. Confirm the main file is compiled as C++.
 
-**Flash.** Connect the J-Link to the JTAG header and start a debug session. USB will not work (M2 §0).
+**Flash.** Connect the J-Link to the JTAG header and start a debug session. USB will not work ([M2 §0](#0-setting-up-your-workshop)).
 
 **First run, on blocks.**
 
@@ -2414,7 +2414,7 @@ Note the minus sign on the servo command (M3 §9) and the delay that must never 
 
 **First run, on track.** Drop `MAX_SPEED` to 0.30. Complete three clean laps. Then raise it in steps of 0.05, and re-run the Module 7 checklist between each step.
 
-**If the blue LED is on all the time**, the car is only ever seeing one edge. Check `numVectors` first (M4 §7) before touching a single gain. We are still saying this because we wish someone had said it to us.
+**If the blue LED is on all the time**, the car is only ever seeing one edge. Check `numVectors` first ([M4 §7](#7--the-one-line-fix)) before touching a single gain. We are still saying this because we wish someone had said it to us.
 
 ---
 
@@ -2424,7 +2424,7 @@ The car works. It is fast, it is safe, and it finishes laps.
 
 It is also, architecturally, a reactive controller with some clever prediction bolted on. There are better ways to do this, and we mapped several of them without having time to build them.
 
-Join us in **[Module 9: Where This Goes Next]**, where we hand over the plans — polynomial track modelling, adaptive control with the gyroscope, and two entirely different approaches on two other NXP boards.
+Join us in **[Module 9: Where This Goes Next](#module-9-where-this-goes-next-)**, where we hand over the plans — polynomial track modelling, adaptive control with the gyroscope, and two entirely different approaches on two other NXP boards.
 
 ---
 
@@ -2496,7 +2496,7 @@ That last one is the failure mode that will actually happen on a track — a nea
 
 **Step 5 — Swap it in, one variable at a time.** Replace only the PID's `error` input with $c$. Leave curvature on the old estimator. Drive a regression test — the car must follow the line at least as well as before. Only then replace curvature with $a$.
 
-> ⚠️ **The reason we did not ship this** (Module 6 §10) is worth repeating: the fit needs a healthy spread of points, and on a real track lines vanish constantly. Before replacing anything, instrument the code to log how many valid points you actually get per frame, in corners, at speed. If the answer is often fewer than five, the polynomial will be less stable than what you already have.
+> ⚠️ **The reason we did not ship this** ([Module 6 §10](#10-the-alternative-we-rejected-polynomial-regression)) is worth repeating: the fit needs a healthy spread of points, and on a real track lines vanish constantly. Before replacing anything, instrument the code to log how many valid points you actually get per frame, in corners, at speed. If the answer is often fewer than five, the polynomial will be less stable than what you already have.
 
 ---
 
@@ -2611,7 +2611,7 @@ The fix is a **3D-printed camera mount with silentblocs** — small rubber isola
 
 If we started this project again tomorrow, six things would change:
 
-1. **Verify the sensor's actual output format before writing any algorithm.** The Pixy2 resolution error (M4 §3) and the endpoint ordering bug (M4 §5) were both failures to check what we were really being given. Print your raw inputs and stare at them before you trust them.
+1. **Verify the sensor's actual output format before writing any algorithm.** The Pixy2 resolution error ([M4 §3](#3-️-the-resolution-lie)) and the endpoint ordering bug ([M4 §5](#5--the-bug-that-cost-us-months)) were both failures to check what we were really being given. Print your raw inputs and stare at them before you trust them.
 2. **Write the safety limits before the first movement.** R28 burned because protection was a reaction. Three lines of clamping, written first, would have saved a component and a week.
 3. **Read the whole `pin_mux.c` before running anything.** The FRDM defaults were hostile from the first boot. Twenty minutes of reading would have saved the overheating that opened the project.
 4. **Instrument early, with LEDs not `printf`.** We spent weeks tuning a controller that was being fed the wrong number. A single status LED reflecting the sign of the error would have exposed it in an afternoon.
@@ -2664,9 +2664,9 @@ Every pin, in one table. Print it and keep it with the car.
 | | `PTE25` | `ALT5` (I2C0_SDA) | Data, open drain |
 | **Debug** | `PTA2` | `ALT7` | SWO trace output |
 
-**Deliberately not configured in `pin_mux.c`:** `PTD4`–`PTD7` and `PTB18`/`PTB19`. The ARC drivers `iSpi.c` and `iFlextimer.c` mux those themselves when they open. See Module 2 §10.
+**Deliberately not configured in `pin_mux.c`:** `PTD4`–`PTD7` and `PTB18`/`PTB19`. The ARC drivers `iSpi.c` and `iFlextimer.c` mux those themselves when they open. See [Module 2 §10](#10-what-is-not-in-this-file).
 
-**Deleted from the generated file:** `BOARD_InitENETPins()`, `BOARD_InitSDHCPins()`, `BOARD_InitUSBPins()`. Ethernet is the one that matters — it claimed `PTA16`, `PTA17` and `PTB1`. See Module 2 §4.
+**Deleted from the generated file:** `BOARD_InitENETPins()`, `BOARD_InitSDHCPins()`, `BOARD_InitUSBPins()`. Ethernet is the one that matters — it claimed `PTA16`, `PTA17` and `PTB1`. See [Module 2 §4](#4--conflict-1-ethernet-owns-your-motor-pins).
 
 ---
 
@@ -2709,59 +2709,59 @@ Symptom on the left, cause and module on the right.
 
 | Symptom | Likely cause | Where |
 |---|---|---|
-| MCU hot after a minute idle | Ethernet config claiming motor pins | M2 §4 |
-| Motors ignore all commands | `EN` low or `D1` high | M3 §2 |
-| Fault pins read noise | UART0 still owns `PTB16`/`PTB17` | M2 §5 |
-| "Resource Conflict" in Pin Mux tool | Two peripherals on one pin | M2 §5 |
-| `BOARD_SW3` redefinition warning | `board.h` defines it on Port A | M2 §6 |
-| Undeclared `SOPT2_RMIISRC_EXTAL` | Missing macro in this SDK version | M2 §11 |
-| Linker cannot find a driver symbol | C++ header pulled into a `.c` file | M2 §1 |
-| `mDelay_DelayMs` undefined | Not implemented in the ARC framework | M2 §1 |
-| Cannot flash over USB | This board needs J-Link over JTAG | M2 §0 |
+| MCU hot after a minute idle | Ethernet config claiming motor pins | [M2 §4](#4--conflict-1-ethernet-owns-your-motor-pins) |
+| Motors ignore all commands | `EN` low or `D1` high | [M3 §2](#2-the-mc33887-truth-table) |
+| Fault pins read noise | UART0 still owns `PTB16`/`PTB17` | [M2 §5](#5--conflict-2-uart0-owns-your-fault-pins) |
+| "Resource Conflict" in Pin Mux tool | Two peripherals on one pin | [M2 §5](#5--conflict-2-uart0-owns-your-fault-pins) |
+| `BOARD_SW3` redefinition warning | `board.h` defines it on Port A | [M2 §6](#6--conflict-3-boardh-already-defined-sw3) |
+| Undeclared `SOPT2_RMIISRC_EXTAL` | Missing macro in this SDK version | [M2 §11](#11-the-four-compile-errors-you-will-hit) |
+| Linker cannot find a driver symbol | C++ header pulled into a `.c` file | [M2 §1](#1-two-traps-before-you-compile-anything) |
+| `mDelay_DelayMs` undefined | Not implemented in the ARC framework | [M2 §1](#1-two-traps-before-you-compile-anything) |
+| Cannot flash over USB | This board needs J-Link over JTAG | [M2 §0](#0-setting-up-your-workshop) |
 
 ### Signals
 
 | Symptom | Likely cause | Where |
 |---|---|---|
-| PWM frequency exactly double | Core clock used instead of bus clock | M3 §4 |
-| Servo twitches or ignores commands | Refresh rate outside 50–100 Hz | M3 §5 |
-| Servo does not move at all | Wrong FTM2 channel index | M3 §9 |
-| Car pulls to one side on a straight | `SERVO_OFFSET` not trimmed | M3 §9 |
-| Differential correct, wheels steer wrong way | Missing minus sign on servo command | M3 §9 |
-| Motor lurches on reset | PWM channel initialised non-zero | M3 §3 |
+| PWM frequency exactly double | Core clock used instead of bus clock | [M3 §4](#4-️-the-clock-trap) |
+| Servo twitches or ignores commands | Refresh rate outside 50–100 Hz | [M3 §5](#5-ftm2-for-the-servos-at-100-hz) |
+| Servo does not move at all | Wrong FTM2 channel index | [M3 §9](#9-finding-servo-zero-direction-and-channel) |
+| Car pulls to one side on a straight | `SERVO_OFFSET` not trimmed | [M3 §9](#9-finding-servo-zero-direction-and-channel) |
+| Differential correct, wheels steer wrong way | Missing minus sign on servo command | [M3 §9](#9-finding-servo-zero-direction-and-channel) |
+| Motor lurches on reset | PWM channel initialised non-zero | [M3 §3](#3-ftm0-for-the-motors-at-20-khz) |
 
 ### Vision
 
 | Symptom | Likely cause | Where |
 |---|---|---|
-| **Blue LED on permanently** | **`getAllFeatures()` return used as count** | **M4 §5** |
-| Error values around ±300 | Assuming 635 px frame width | M4 §3 |
-| Car darts sideways at reflections | `MIN_LINE_LENGTH` too low | M4 §8 |
-| Car takes the wrong branch at a junction | Pixy2 defaults to the rightmost | M4 §13 |
-| Predictive braking never fires | Only one edge detected — see first row | M4 §5 |
-| Car turns in early on corners | Endpoint ordering — check the near end | M4 §7 |
+| **Blue LED on permanently** | **`getAllFeatures()` return used as count** | **[M4 §5](#5--the-bug-that-cost-us-months)** |
+| Error values around ±300 | Assuming 635 px frame width | [M4 §3](#3-️-the-resolution-lie) |
+| Car darts sideways at reflections | `MIN_LINE_LENGTH` too low | [M4 §8](#8-rejecting-glare-with-the-euclidean-norm) |
+| Car takes the wrong branch at a junction | Pixy2 defaults to the rightmost | [M4 §13](#13-️-what-the-pixy2-does-at-a-crossroads) |
+| Predictive braking never fires | Only one edge detected — see first row | [M4 §5](#5--the-bug-that-cost-us-months) |
+| Car turns in early on corners | Endpoint ordering — check the near end | [M4 §7](#7--the-one-line-fix) |
 
 ### Control
 
 | Symptom | Likely cause | Where |
 |---|---|---|
-| Waddling on straights after a corner | Integral windup | M5 §6 |
-| Reacts late to everything | `printf` in the main loop | M5 §2 |
-| Oscillates no matter how low $K_p$ goes | Perception problem, not tuning | M4 §6 |
-| Understeers through long bends | $K_i$ too low, or no integral at all | M5 §11 |
-| Hugs the outside of every corner | Apex offset sign reversed | M6 §8 |
-| Wheelspin on corner exit | No acceleration ramp | M6 §6 |
+| Waddling on straights after a corner | Integral windup | [M5 §6](#6-️-waddling-integral-windup-by-its-real-name) |
+| Reacts late to everything | `printf` in the main loop | [M5 §2](#2-️-never-printf-in-the-loop) |
+| Oscillates no matter how low $K_p$ goes | Perception problem, not tuning | [M4 §6](#6--what-it-looks-like-from-the-drivers-seat) |
+| Understeers through long bends | $K_i$ too low, or no integral at all | [M5 §11](#11-the-tuning-recipe-in-order) |
+| Hugs the outside of every corner | Apex offset sign reversed | [M6 §8](#8-apex-targeting) |
+| Wheelspin on corner exit | No acceleration ramp | [M6 §6](#6-speed-ramps-and-traction-control) |
 
 ### Hardware survival
 
 | Symptom | Likely cause | Where |
 |---|---|---|
-| 🔥 Burnt resistor on the servo line | Stall current, no amplitude limit | M7 §5 |
-| Servo warm after a session | Loop faster than 100 Hz | M7 §6 |
-| Servo buzzes when car is straight | Deadband missing or too narrow | M7 §3 |
-| Stripped servo gears | No output smoothing filter | M7 §4 |
-| Car accelerates off the track | Watchdog missing | M7 §7 |
-| Lurches when re-armed | State not reset on disarm | M7 §9 |
+| 🔥 Burnt resistor on the servo line | Stall current, no amplitude limit | [M7 §5](#5-layer-4-amplitude-limit-anti-stall) |
+| Servo warm after a session | Loop faster than 100 Hz | [M7 §6](#6-layer-5-rate-limiting) |
+| Servo buzzes when car is straight | Deadband missing or too narrow | [M7 §3](#3-layer-2-the-deadband) |
+| Stripped servo gears | No output smoothing filter | [M7 §4](#4-layer-3-the-iir-smoothing-filter) |
+| Car accelerates off the track | Watchdog missing | [M7 §7](#7-the-watchdog) |
+| Lurches when re-armed | State not reset on disarm | [M7 §9](#9-resetting-state-when-disarmed) |
 
 ---
 
@@ -2775,7 +2775,7 @@ The `Kicad/` folder contains:
 
 Open `Schematic/Schematic.kicad_pro` in KiCad 7 or later. To reuse the MCU symbol in your own project, add the `MK64FN1M0VLL12` folder as a library through *Preferences → Manage Symbol Libraries*.
 
-The official RDDRONE-CUPK64 schematic is also worth having open alongside — it is the authority on which shield pin reaches which MCU pin, and it is what we traced by hand to find the switches in Module 2 §7.
+The official RDDRONE-CUPK64 schematic is also worth having open alongside — it is the authority on which shield pin reaches which MCU pin, and it is what we traced by hand to find the switches in [Module 2 §7](#7-finding-the-switches).
 
 > 📖 [RDDRONE-CUPK64 design resources](https://www.nxp.com/design/design-center/development-boards-and-designs/RDDRONE-CUPK64#design-resources)
 
