@@ -150,6 +150,10 @@ void AnalyzeTrack(Pixy2SPI_SS &pixy, LineData_t *left, LineData_t *right) {
  * edge, stop it on the falling edge, and convert the pulse width to a distance
  * (cm = microseconds / 58).
  */
+#ifndef SDK_ISR_EXIT_BARRIER
+#define SDK_ISR_EXIT_BARRIER __DSB()
+#endif
+
 void PORTB_IRQHandler(void)
 {
     if ((1U << BOARD_ULTRASONIC_ECHO_PIN) & PORT_GetPinsInterruptFlags(BOARD_ULTRASONIC_ECHO_PORT))
